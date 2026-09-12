@@ -252,7 +252,8 @@ Map events into:
 
 ### Phase D — Multi-path prototype
 
-Add one controlled secondary-path use case.
+Add one controlled secondary-path use case, then refine its history-aware
+divergence and rejoining grammar on `/system` before broader integration.
 
 ### Phase E — Field and structural moments
 

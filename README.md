@@ -4,16 +4,17 @@ A continuous visual language for AI presence, attention, listening, cognition,
 response, and resolution.
 
 SIGNAL is a portfolio-quality product prototype built around one deterministic
-Canvas signal. The current experience uses a clearly disclosed local simulation;
+Canvas signal. The Product Experience uses a clearly disclosed local simulation;
 no AI model, microphone, authentication, or database is connected.
 
-The implemented v0.1 includes the deterministic single-path engine, semantic
-behavior lifecycle, oscillator and attractor motion, responsive Product Shell,
-reduced-motion support, and a focused `/system` review surface.
+The implemented v0.1 Product Experience includes the deterministic single-path
+baseline, semantic behavior lifecycle, oscillator and attractor motion,
+responsive Product Shell, reduced-motion support, and a focused `/system`
+review surface.
 
 [Direction V2](docs/SIGNAL_DIRECTION_V2.md) expands that foundation into an
 observable-event-driven expression system. It introduces progressive event
-levels, an adaptive expression layer, and a future hierarchy of one dominant
+levels, an adaptive expression layer, and a hierarchy of one dominant
 primary path, restrained secondary paths, and low-contrast fields. These are
 architectural directions, not claims about the current renderer; the single
 continuous path remains the baseline identity.
@@ -53,7 +54,11 @@ parameter playground for `/system` is deferred to a later phase.
 - `signal-expression` maps accepted runtime events into eight deterministic,
   normalized expression targets without changing presets or renderer output.
 - `signal-render-intent` converts expression meaning into bounded,
-  renderer-neutral visual tendencies; it is not connected to Canvas yet.
+  renderer-neutral visual tendencies.
+- `/system` includes the Phase D2 controlled fixture pipeline and passes only
+  render intent to `SignalEngine`, where one subordinate path can emerge,
+  diverge, synchronize, and dissolve through history-aware interpolation. The
+  Product Experience does not enable this path.
 - `useSignalController` normalizes observable product events, owns timers and
   run IDs, and preserves stale-response protection before renderer behaviors
   change.
@@ -90,4 +95,5 @@ npm run build
 - Direction V2 runtime event model — complete
 - Direction V2 adaptive expression — complete
 - Direction V2 rendering intent adapter — complete
-- Direction V2 controlled visual integration — pending
+- Direction V2 controlled secondary-path prototype (`/system` only) — complete
+- Direction V2 divergence and rejoining grammar — complete

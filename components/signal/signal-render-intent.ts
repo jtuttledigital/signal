@@ -157,7 +157,11 @@ export function adaptSignalExpressionToRenderIntent(
     MAX_SECONDARY_PATH_WEIGHT,
   );
   const secondaryPathCoherence = clamp(
-    0.4 + coherence * 0.45 + continuity * 0.15 - branching * 0.18,
+    0.28 +
+      coherence * 0.32 +
+      continuity * 0.14 +
+      convergence * 0.38 -
+      branching * 0.22,
   );
 
   const fieldInfluence = clampTo(

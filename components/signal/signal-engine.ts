@@ -5,6 +5,13 @@ import {
   sampleAttractorY,
 } from "@/components/signal/signal-attractors";
 import { SIGNAL_PRESETS } from "@/components/signal/signal-presets";
+import type { SignalRenderIntent } from "@/components/signal/signal-render-intent";
+import {
+  EMPTY_SECONDARY_PATH_STATE,
+  getSecondaryPathTarget,
+  stepSecondaryPathState,
+  type SignalSecondaryPathState,
+} from "@/components/signal/signal-secondary-path";
 import type {
   AttractorIntent,
   OscillatorParameters,
@@ -133,6 +140,8 @@ export class SignalEngine {
   private pointerTarget = 0;
   private pointerStrength = 0;
   private needsOpaqueFrame = true;
+  private secondaryPathState = { ...EMPTY_SECONDARY_PATH_STATE };
+  private secondaryPathTarget = { ...EMPTY_SECONDARY_PATH_STATE };
 
   constructor(canvas: HTMLCanvasElement, behavior: SignalBehavior) {
     const context = canvas.getContext("2d", { alpha: false });
@@ -202,6 +211,10 @@ export class SignalEngine {
       cycle: nextIntent.cycle,
     };
     this.attractorElapsedSeconds = 0;
+  }
+
+  setRenderIntent(intent: SignalRenderIntent | null): void {
+    this.secondaryPathTarget = getSecondaryPathTarget(intent);
   }
 
   setReducedMotion(reducedMotion: boolean): void {
@@ -330,6 +343,12 @@ export class SignalEngine {
     this.currentAttractorPhase +=
       (this.attractorIntent.phase - this.currentAttractorPhase) *
       attractorInterpolation;
+    this.secondaryPathState = stepSecondaryPathState(
+      this.secondaryPathState,
+      this.secondaryPathTarget,
+      deltaSeconds,
+      this.reducedMotion,
+    );
 
     const velocityScale = this.reducedMotion ? 0.12 : 1;
     this.elapsedSeconds +=
@@ -346,10 +365,13 @@ export class SignalEngine {
       context.fillStyle = `rgb(${BACKGROUND})`;
       this.needsOpaqueFrame = false;
     } else {
+      const adaptiveClarity =
+        this.secondaryPathState.weight *
+        (0.08 + this.secondaryPathState.separation * 0.18);
       const fadeAlpha = clamp(
-        0.29 - currentOscillator.persistence * 0.22,
+        0.29 - currentOscillator.persistence * 0.22 + adaptiveClarity,
         0.06,
-        0.2,
+        0.24,
       );
       context.fillStyle = `rgba(${BACKGROUND}, ${fadeAlpha})`;
     }
@@ -363,12 +385,29 @@ export class SignalEngine {
     }
 
     this.drawTrace(0.07, 3.4, 1.025, -0.008);
+    this.drawSecondaryTrace();
     this.drawTrace(0.16, 1.7, 0.98, 0.007);
     this.drawTrace(0.94, 0.68, 1, 0);
 
     if (!this.reducedMotion && this.current.depth > 0.16) {
       this.drawTrace(0.055 + this.current.depth * 0.06, 1.05, 0.88, 0.015);
     }
+  }
+
+  private drawSecondaryTrace(): void {
+    const { weight } = this.secondaryPathState;
+
+    if (weight <= 0.001) {
+      return;
+    }
+
+    this.drawTrace(
+      weight * 0.34,
+      0.44 + weight * 0.38,
+      0.94,
+      0,
+      this.secondaryPathState,
+    );
   }
 
   private drawField(): void {
@@ -434,6 +473,7 @@ export class SignalEngine {
     widthScale: number,
     amplitudeScale: number,
     phaseOffset: number,
+    secondaryPath: SignalSecondaryPathState | null = null,
   ): void {
     const {
       context,
@@ -445,12 +485,17 @@ export class SignalEngine {
     const sampleCount = Math.round(
       clamp(width / 1.8 + currentOscillator.energy * 180, 320, 760),
     );
+    const pathSeparation = secondaryPath?.separation ?? 0;
+    const pathCoherence = secondaryPath?.coherence ?? 1;
+    const secondaryPhaseOffset =
+      pathSeparation * (0.16 + (1 - pathCoherence) * 0.06);
     const centerX =
       width *
       (0.5 +
         (current.focus - 0.5) * 0.008 +
-        this.pointerX * this.pointerStrength * 0.012);
-    const centerY = height * 0.46;
+        this.pointerX * this.pointerStrength * 0.012 +
+        pathSeparation * 0.035);
+    const centerY = height * (0.46 - pathSeparation * 0.018);
     const amplitudeMotionScale = this.reducedMotion ? 0.58 : 1;
     const breathPhase =
       this.elapsedSeconds * (0.42 + current.velocity * 0.16);
@@ -485,18 +530,20 @@ export class SignalEngine {
       phase *
         (0.16 + current.velocity * 0.16) *
         phaseDriftScale +
-      phaseOffset * TAU;
+      (phaseOffset + secondaryPhaseOffset) * TAU;
     const yPhase =
       currentOscillator.phaseOffset * TAU +
       phase *
         (0.2 + current.velocity * 0.2) *
         phaseDriftScale -
-      phaseOffset * TAU * 0.7;
+      phaseOffset * TAU * 0.7 -
+      secondaryPhaseOffset * TAU * 0.62;
     const xFrequency = currentOscillator.xFrequency;
     const yFrequency =
       currentOscillator.yFrequency * currentOscillator.frequencyRatio;
     const harmonicAmount =
-      currentOscillator.harmonic * (0.2 + current.complexity * 0.8);
+      currentOscillator.harmonic * (0.2 + current.complexity * 0.8) +
+      pathSeparation * (1 - pathCoherence) * 0.2;
     const asymmetry = 1 - currentOscillator.symmetry;
     const pointerAmount = this.reducedMotion ? 0 : this.pointerStrength;
     const attractorWeight =

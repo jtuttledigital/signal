@@ -79,6 +79,14 @@ parameters or claims about hidden model state:
 Targets preserve prior expression state through bounded event-level blending.
 Frame interpolation and renderer-specific parameter mapping remain separate.
 
+The first visible adaptive-expression study is the Phase D2 `/system` fixture.
+One subordinate path shares the primary oscillator and attractor families. Its
+trajectory carries the distinction: divergence gains authority before reaching
+full separation and structural independence; rejoining preserves authority
+while phase and structure synchronize, then dissolves after alignment. It is a
+bounded prototype, not yet part of the Product Experience or a general
+multi-path renderer.
+
 ## Cohesion rules
 
 1. **One species**  
@@ -109,6 +117,11 @@ Frame interpolation and renderer-specific parameter mapping remain separate.
 8. **Geometry before color**
    Every behavior and hierarchy must remain legible through geometry and motion
    before restrained color modulation is introduced.
+
+9. **Synchronization before disappearance**
+   Rejoining paths should reduce phase, structural, and spatial difference
+   before secondary authority fades. Opacity confirms resolution; it does not
+   create the resolution by itself.
 
 ## Behavior profiles
 

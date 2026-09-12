@@ -4,8 +4,22 @@ import Link from "next/link";
 import { useState } from "react";
 
 import { SignalCanvas } from "@/components/signal/SignalCanvas";
+import {
+  SIGNAL_ADAPTIVE_FIXTURE_IDS,
+  SIGNAL_ADAPTIVE_FIXTURES,
+  type SignalAdaptiveFixtureId,
+} from "@/components/signal/signal-adaptive-fixtures";
 import { SIGNAL_ATTRACTORS } from "@/components/signal/signal-attractors";
+import {
+  createSignalExpressionState,
+  reduceAcceptedSignalExpressionEvent,
+} from "@/components/signal/signal-expression";
+import {
+  createSignalRuntimeState,
+  reduceSignalRuntimeEvent,
+} from "@/components/signal/signal-events";
 import { SIGNAL_PRESETS } from "@/components/signal/signal-presets";
+import { adaptSignalExpressionToRenderIntent } from "@/components/signal/signal-render-intent";
 import type {
   AttractorIntent,
   OscillatorParameters,
@@ -112,8 +126,34 @@ function formatOscillatorValue(
   return value.toFixed(2);
 }
 
+function resolveAdaptiveFixture(id: SignalAdaptiveFixtureId) {
+  const fixture = SIGNAL_ADAPTIVE_FIXTURES[id];
+  let runtime = createSignalRuntimeState();
+  let expression = createSignalExpressionState();
+
+  for (const event of fixture.events) {
+    const transition = reduceSignalRuntimeEvent(runtime, event);
+
+    if (!transition.accepted) {
+      throw new Error(
+        `Invalid adaptive fixture ${id}: ${event.type} (${transition.reason})`,
+      );
+    }
+
+    runtime = transition.state;
+    expression = reduceAcceptedSignalExpressionEvent(expression, event);
+  }
+
+  return {
+    fixture,
+    renderIntent: adaptSignalExpressionToRenderIntent(expression.targets),
+  };
+}
+
 export default function SystemPage() {
   const [behavior, setBehavior] = useState<SignalBehavior>("presence");
+  const [adaptiveFixtureId, setAdaptiveFixtureId] =
+    useState<SignalAdaptiveFixtureId>("baseline");
   const [attractorOverride, setAttractorOverride] =
     useState<AttractorIntent | null>(null);
   const [oscillatorOverride, setOscillatorOverride] =
@@ -121,11 +161,17 @@ export default function SystemPage() {
   const preset = SIGNAL_PRESETS[behavior];
   const attractorIntent = attractorOverride ?? preset.attractor;
   const oscillatorParameters = oscillatorOverride ?? preset.oscillator;
+  const adaptivePrototype = resolveAdaptiveFixture(adaptiveFixtureId);
 
   const selectBehavior = (nextBehavior: SignalBehavior) => {
     setBehavior(nextBehavior);
     setAttractorOverride(null);
     setOscillatorOverride(null);
+  };
+
+  const selectAdaptiveFixture = (id: SignalAdaptiveFixtureId) => {
+    setAdaptiveFixtureId(id);
+    selectBehavior(SIGNAL_ADAPTIVE_FIXTURES[id].behavior);
   };
 
   const selectAttractor = (type: SignalAttractor) => {
@@ -180,6 +226,7 @@ export default function SystemPage() {
           attractorIntent={attractorOverride}
           behavior={behavior}
           oscillatorParameters={oscillatorOverride}
+          renderIntent={adaptivePrototype.renderIntent}
         />
         <div className="system-preview__status" aria-live="polite">
           <span>Active behavior</span>
@@ -208,6 +255,71 @@ export default function SystemPage() {
           );
         })}
       </div>
+
+      <section
+        className="attractor-review"
+        aria-labelledby="adaptive-review-title"
+      >
+        <div className="attractor-review__heading">
+          <div>
+            <p className="system-eyebrow">
+              Experimental / Adaptive expression
+            </p>
+            <h2 id="adaptive-review-title">Secondary-path prototype</h2>
+            <p>{adaptivePrototype.fixture.description}</p>
+          </div>
+        </div>
+
+        <div
+          className="behavior-selector"
+          role="group"
+          aria-label="Adaptive expression fixture"
+        >
+          {SIGNAL_ADAPTIVE_FIXTURE_IDS.map((id) => (
+            <button
+              key={id}
+              type="button"
+              aria-pressed={id === adaptiveFixtureId}
+              onClick={() => selectAdaptiveFixture(id)}
+            >
+              {SIGNAL_ADAPTIVE_FIXTURES[id].label}
+            </button>
+          ))}
+        </div>
+
+        <div className="attractor-controls" aria-live="polite">
+          <label>
+            <span>
+              Secondary authority
+              <output>
+                {adaptivePrototype.renderIntent.secondaryPathWeight.toFixed(2)}
+              </output>
+            </span>
+          </label>
+          <label>
+            <span>
+              Separation
+              <output>
+                {adaptivePrototype.renderIntent.secondaryPathSeparation.toFixed(
+                  2,
+                )}
+              </output>
+            </span>
+          </label>
+          <label>
+            <span>
+              Coherence / convergence
+              <output>
+                {adaptivePrototype.renderIntent.secondaryPathCoherence.toFixed(
+                  2,
+                )}
+                {" / "}
+                {adaptivePrototype.renderIntent.convergence.toFixed(2)}
+              </output>
+            </span>
+          </label>
+        </div>
+      </section>
 
       <section
         className="oscillator-review"

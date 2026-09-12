@@ -259,7 +259,7 @@ catalog lives in [Direction V2](SIGNAL_DIRECTION_V2.md).
 The implemented engine-independent mapping layer translates accepted runtime
 events into normalized energy, coherence, convergence, branching, focus,
 continuity, complexity, and persistence targets. It sits between the product
-event lifecycle and a future rendering adapter so product integrations remain
+event lifecycle and the rendering-intent adapter so product integrations remain
 observable-event-first and the renderer remains deterministic.
 
 `components/signal/signal-expression.ts` provides an immutable Presence
@@ -298,8 +298,9 @@ earned through branching and complexity, suppressed by convergence, independent
 of energy alone, and capped below the implicit full authority of the primary
 path. Field influence is separately capped and simplified by convergence.
 
-Phase D1 is not connected to the controller, presets, Canvas, or engine, so it
-changes no visible output. Future integration must use:
+Phase D1 by itself changes no visible output. Phase D2 connects its bounded
+secondary-path values to a controlled `/system` prototype only. The Product
+Experience controller and presets remain unchanged. Any integration must use:
 
 ```text
 preset baseline + adaptive intent modulation
@@ -318,11 +319,12 @@ The expression hierarchy is:
 3. **Field contours** — low-contrast contextual influence that supports active
    paths and attractors without competing with them.
 
-The current renderer implements only the primary-path baseline. Multi-path and
-field behavior are future phases, not v0.1 requirements. Across all levels,
-complexity must emerge only when earned, resolve as interaction converges, and
-preserve the visual species defined in
-[motion semantics](SIGNAL_MOTION_SEMANTICS.md).
+The Product Experience implements only the primary-path baseline. `/system`
+contains one controlled subordinate-path prototype for Phase D2 evaluation;
+broader multi-path behavior and adaptive field behavior remain future phases,
+not v0.1 requirements. Across all levels, complexity must emerge only when
+earned, resolve as interaction converges, and preserve the visual species
+defined in [motion semantics](SIGNAL_MOTION_SEMANTICS.md).
 
 ### Implemented runtime event contract
 
@@ -565,6 +567,11 @@ canvas harshly.
 The persistence parameter controls phosphor-like decay: the newest trace stays
 crisp while prior paths fade smoothly enough to clarify motion.
 
+The `/system` adaptive prototype shortens persistence modestly while two
+semantic paths coexist so historical traces do not obscure their relationship.
+As alignment and secondary authority resolve, the preset persistence returns
+without introducing a separate afterglow effect.
+
 Do not let afterimages, secondary strokes, or field contours accumulate into a
 muddy full-screen bloom.
 
@@ -722,8 +729,9 @@ Do not pretend the response came from a real model.
 
 **Current implementation:** a minimal motion-review surface with a live canvas,
 manual behavior selector, compact XY oscillator controls, compact attractor
-intent controls, active behavior label, and development context. The full
-parameter playground described below remains Phase 3 work.
+intent controls, and a controlled adaptive-expression fixture review for one
+subordinate path. The full parameter playground described below remains Phase
+3 work.
 
 The system page documents and exposes the motion language.
 
@@ -1391,9 +1399,32 @@ or visual change is included.
 
 #### Phase D2 — Controlled multi-path prototype
 
-Prototype one controlled secondary-path use case only after the event and
-expression/intent layers are stable. The primary path must remain dominant; the
-secondary path must appear, coordinate, converge, and dissolve continuously.
+**Status:** Complete as a `/system`-only prototype.
+
+Five deterministic fixtures exercise Baseline, Echo, Diverging, Rejoining, and
+Resolved expression through the approved runtime event →
+expression → render intent → renderer pipeline. `SignalEngine` receives only
+bounded render intent and can draw at most one subordinate path. That path
+shares the primary oscillator and attractor families, uses restrained phase,
+spatial, and harmonic separation, and continuously synchronizes and dissolves
+as convergence rises. The primary trace remains sharper and more authoritative.
+
+#### Phase D2.1 — Divergence and rejoining motion grammar
+
+**Status:** Complete as a `/system`-only refinement.
+
+The renderer retains prior secondary-path values and interprets the direction
+of change in existing normalized separation and coherence targets. During
+divergence, authority emerges before full spatial, phase, and harmonic
+independence. During rejoining, geometry and phase synchronize first;
+secondary authority is held until alignment is close, then fades continuously.
+This asymmetric interpolation adds trajectory awareness without named animation
+states or application-specific semantics in `SignalEngine`.
+
+The Product Experience at `/` remains on the single-path baseline. This phase
+does not connect adaptive expression to its controller, modify presets, expand
+field behavior, introduce semantic color, or establish a general multi-path
+system.
 
 #### Phase E — Field and structural moments
 

@@ -4,6 +4,7 @@ import { useEffect, useRef } from "react";
 
 import { SignalEngine } from "@/components/signal/signal-engine";
 import { SIGNAL_PRESETS } from "@/components/signal/signal-presets";
+import type { SignalRenderIntent } from "@/components/signal/signal-render-intent";
 import type {
   AttractorIntent,
   OscillatorParameters,
@@ -15,6 +16,7 @@ interface SignalCanvasProps {
   behavior: SignalBehavior;
   className?: string;
   oscillatorParameters?: OscillatorParameters | null;
+  renderIntent?: SignalRenderIntent | null;
   settled?: boolean;
 }
 
@@ -23,6 +25,7 @@ export function SignalCanvas({
   behavior,
   className = "signal-canvas",
   oscillatorParameters = null,
+  renderIntent = null,
   settled = false,
 }: SignalCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -107,6 +110,10 @@ export function SignalCanvas({
   useEffect(() => {
     engineRef.current?.setOscillatorParameters(oscillatorParameters);
   }, [oscillatorParameters]);
+
+  useEffect(() => {
+    engineRef.current?.setRenderIntent(renderIntent);
+  }, [renderIntent]);
 
   return (
     <canvas
