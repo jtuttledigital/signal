@@ -7,6 +7,7 @@ import { SignalCanvas } from "@/components/signal/SignalCanvas";
 import type { SignalBehavior } from "@/components/signal/signal-types";
 import { useSignalController } from "@/hooks/useSignalController";
 import { getVoiceStatus, VoiceControls, VoiceTranscript } from "@/components/voice/VoiceControls";
+import { createOpenAIRealtimeTransport } from "@/components/voice/openai-realtime-transport";
 
 const PRODUCT_BEHAVIOR_LABELS = {
   presence: "Present",
@@ -34,7 +35,7 @@ export default function ProductPage() {
     startConversation,
     endConversation,
     interruptConversation,
-  } = useSignalController();
+  } = useSignalController(createOpenAIRealtimeTransport);
   const canSubmit = prompt.trim().length > 0 && (!voiceActive || (voice.session === "connected" && voice.supportsText));
   const showTranscript = voiceActive;
   const responseCopy =
@@ -95,7 +96,9 @@ export default function ProductPage() {
       >
         <div className="response-region__heading">
           <h2 id="response-region-title">{showTranscript ? "Conversation" : "Response"}</h2>
-          <p>{showTranscript ? "Session transcript · not saved" : "Simulated locally · no AI model connected"}</p>
+          <p>{showTranscript
+            ? `${voice.session === "connected" ? "Live with OpenAI" : "Connecting to OpenAI"} · transcript kept only in this page`
+            : "Simulated locally · no AI model connected"}</p>
         </div>
         {showTranscript ? <VoiceTranscript voice={voice} /> : (
           <output aria-live="polite" aria-atomic="false">{responseCopy}</output>

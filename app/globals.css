@@ -281,6 +281,10 @@ textarea {
   margin-top: 0.5rem;
 }
 
+.voice-controls .voice-controls__disclosure {
+  margin-bottom: 0.6rem;
+}
+
 .voice-controls__shortcut {
   color: var(--muted);
   font-size: 0.72rem;

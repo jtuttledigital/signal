@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { installVoiceBrowserFakes } from "./voice-browser-fakes.mjs";
 
 const baseUrl = new URL(process.env.SIGNAL_SMOKE_URL ?? "http://localhost:3000");
 assert.ok(
@@ -26,6 +27,8 @@ const screenshots = [];
 let browser;
 let connection;
 let chromeOutput = "";
+let sessionMode = "unavailable";
+const sessionRequests = [];
 
 async function eventually(callback, description, timeout = 15_000) {
   const deadline = Date.now() + timeout;
@@ -234,11 +237,166 @@ async function fixtureCheck() {
   await evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))");
   await state("voiceSession", "disconnected");
   assert.match(await evaluate(`${fixture}.querySelector('[role=status]').textContent`), /microphone off/);
-  assert.equal((await evaluate("window.__signalSmoke.snapshot()")).microphoneRequests, 0);
   checks.push("Fixture supports speech/button/Escape interruption, retained cut-in utterance, restart and simulated visibility cleanup");
   // The caller navigates away with the session active, exercising hook teardown.
   await click("Start fixture");
   await state("voiceSession", "connected");
+}
+
+async function productVoiceCheck() {
+  const status = (text) => waitFor(`document.querySelector('.voice-controls [role=status]').textContent.startsWith(${JSON.stringify(text)})`, text);
+  const run = (expression) => evaluate(`window.__voiceSmoke.${expression}`);
+  const commands = () => run("commands().map(event => event.type)");
+  const clean = async () => {
+    const snapshot = await run("snapshot()");
+    for (const key of ["activeTracks", "activePeers", "activeChannels", "attachedAudio"]) {
+      assert.equal(snapshot[key], 0, `Cleanup releases ${key}`);
+    }
+  };
+  const start = async () => {
+    await clickButton("Start conversation");
+    await waitFor("window.__voiceSmoke.snapshot().answerApplied && window.__voiceSmoke.snapshot().activePeers === 1", "mock SDP answer");
+    await status("Connecting");
+    await run("open()");
+    await status("Connecting");
+    assert.match(await evaluate("document.querySelector('.response-region__heading').textContent"), /Connecting to OpenAI/);
+    await run("ready()");
+    await status("Ready to listen");
+    assert.match(await evaluate("document.querySelector('.response-region__heading').textContent"), /Live with OpenAI/);
+  };
+  const turn = async (id) => {
+    const count = (await commands()).filter((type) => type === "response.create").length;
+    await run(`speech(${JSON.stringify(id)})`);
+    await status("Listening");
+    await run(`commit(${JSON.stringify(id)}, 'Tell me about Signal.')`);
+    await waitFor(`window.__voiceSmoke.commands().filter(event => event.type === 'response.create').length === ${count + 1}`, "one reply request after provider commit");
+  };
+  const reply = async (id) => {
+    await run(`reply(${JSON.stringify(id)}, 'A generated answer with words that may not have played.')`);
+    await status("Speaking");
+    assert.equal(await run("snapshot().muted"), false);
+  };
+  sessionMode = "available";
+  await run("permission = 'denied'");
+  const requestsBeforeDenial = sessionRequests.length;
+  await clickButton("Start conversation");
+  await status("Microphone permission denied");
+  assert.match(await evaluate("document.querySelector('[role=alert]').textContent"), /Allow it in your browser to retry/);
+  assert.deepEqual(sessionRequests.slice(requestsBeforeDenial), ["GET"], "Denied permission never posts SDP");
+  await clean();
+
+  await run("permission = 'pending'");
+  await clickButton("Start conversation");
+  await waitFor("document.querySelector('.voice-controls [role=status]').textContent.includes('permission pending')", "pending permission");
+  await clickButton("End conversation");
+  await run("releasePermission()");
+  await status("Conversation ended");
+  await clean();
+  await run("permission = 'granted'");
+  sessionMode = "error";
+  await clickButton("Start conversation");
+  await status("Conversation error");
+  assert.match(await evaluate("document.querySelector('[role=alert]').textContent"), /Try again, or type below/);
+  await clean();
+  sessionMode = "available";
+  checks.push("Denied permission, End during permission, and failed SDP show usable fallback and release resources");
+
+  await start();
+  await turn("normal");
+  await reply("r-normal");
+  await run("done('r-normal')");
+  await status("Speaking");
+  await run("drain('r-normal')");
+  await status("Settling");
+  await status("Ready to listen");
+
+  for (const method of ["button", "Escape"]) {
+    const id = `r-${method}`;
+    await turn(method);
+    await reply(id);
+    const before = (await commands()).length;
+    if (method === "button") await clickButton("Interrupt · Esc");
+    else {
+      await connection.send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+      await connection.send("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+    }
+    await status("Interrupted");
+    assert.equal(await run("snapshot().muted"), true);
+    assert.deepEqual((await commands()).slice(before), ["response.cancel", "output_audio_buffer.clear"], `${method} explicitly cancels and clears`);
+    assert.match(await evaluate("document.querySelector('.voice-transcript li:last-child').textContent"), /words that may not have played\.[\s\S]*generated transcript · interrupted; may include unplayed words/);
+    await run(`done(${JSON.stringify(id)}, 'cancelled')`);
+    await run(`clear(${JSON.stringify(id)})`);
+  }
+  checks.push("Ready waits for session/peer/channel; actual Interrupt and Escape cancel/clear separately from generation drain");
+
+  await turn("before-cut-in");
+  await reply("r-cut-in");
+  const beforeSpeech = (await commands()).length;
+  await run("speech('cut-in')");
+  await status("Listening");
+  assert.equal(await run("snapshot().muted"), true);
+  await run("commit('cut-in', 'Keep it brief and remember Signal.')");
+  await status("Waiting for reply");
+  assert.equal((await commands()).length, beforeSpeech, "Automatic speech waits for provider reconciliation without duplicate cancel/clear");
+  await run("done('r-cut-in', 'cancelled')");
+  assert.equal((await commands()).length, beforeSpeech, "Generation cancellation alone does not release pending audio history");
+  await run("clear('r-cut-in')");
+  await waitFor(`window.__voiceSmoke.commands().length === ${beforeSpeech + 1}`, "reply after automatic reconciliation");
+  assert.equal((await commands()).at(-1), "response.create");
+  await reply("r-follow-up");
+  await run("server({ type: 'response.output_audio_transcript.delta', response_id: 'r-cut-in', delta: 'STALE_WORDS' })");
+  await run("clear('r-cut-in')");
+  assert.equal(await run("snapshot().muted"), false, "Old acknowledgement cannot mute the next reply");
+  const transcript = await evaluate("document.querySelector('.voice-transcript').textContent");
+  assert.match(transcript, /Keep it brief and remember Signal/);
+  assert.doesNotMatch(transcript, /STALE_WORDS/);
+  assert.ok(!(await commands()).includes("conversation.item.truncate"), "No client-invented word or audio alignment");
+  await layoutCheck();
+  assert.equal(await evaluate("matchMedia('(prefers-reduced-motion: reduce)').matches"), true);
+  checks.push("Automatic cut-in preserves new text, waits for provider history, rejects stale text/clear; honest generated labels fit at 375px with reduced motion");
+
+  // Typed input during live voice belongs to the adapter, not the local simulator.
+  await evaluate("document.querySelector('#signal-prompt').focus()");
+  await connection.send("Input.insertText", { text: "A typed clarification" });
+  await pressEnter();
+  await waitFor("document.querySelector('#signal-prompt').value === ''", "live typed submission");
+  await run("done('r-follow-up', 'cancelled')");
+  await run("clear('r-follow-up')");
+  await waitFor("window.__voiceSmoke.commands().some(event => event.type === 'conversation.item.create')", "typed item sent to adapter");
+  assert.match(await evaluate("document.querySelector('.voice-transcript').textContent"), /A typed clarification/);
+  await reply("r-typed");
+  await clickButton("End conversation");
+  await status("Conversation ended");
+  await clean();
+  assert.match(await evaluate("document.querySelector('.response-region__heading').textContent"), /Simulated locally/);
+  await evaluate("document.querySelector('#signal-prompt').focus()");
+  await connection.send("Input.insertText", { text: "Local again" });
+  await pressEnter();
+  await waitFor("document.querySelector('#active-behavior').textContent === 'Reasoning'", "typed simulation resumes after End");
+  const beforeRestart = sessionRequests.length;
+  await start();
+  await delay(5500);
+  await status("Ready to listen");
+  assert.equal(await evaluate("document.querySelector('.response-region output') === null"), true, "Old simulation cannot replace live conversation");
+  assert.equal(sessionRequests.length, beforeRestart + 2);
+  await evaluate("Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }); document.dispatchEvent(new Event('visibilitychange'))");
+  await status("Conversation ended");
+  await clean();
+  await evaluate("delete document.hidden; document.dispatchEvent(new Event('visibilitychange'))");
+  await status("Conversation ended");
+
+  await start();
+  await run("fail()");
+  await status("Conversation error");
+  await clean();
+  await start();
+  await evaluate("document.querySelector('a[href=\"/system\"]').click()");
+  await waitFor("document.querySelector('#voice-fixture')", "route away during live session");
+  await clean();
+  await evaluate("document.querySelector('a[href=\"/\"]').click()");
+  await waitFor("document.querySelector('#signal-prompt')", "return after session cleanup");
+  await status("Conversation ended");
+  checks.push("Live typing, End, fallback arbitration, hidden-tab shutdown, connection loss, and active route teardown release all fake tracks/peers/audio");
 }
 
 try {
@@ -271,11 +429,22 @@ try {
   connection.on("Runtime.consoleAPICalled", ({ type, args }) => {
     if (type === "error") errors.push(args.map((item) => item.value ?? item.description).join(" "));
   });
-  // Fail closed: this script validates the unavailable provider and local fake.
-  // No browser API endpoint or remote request may exercise a cost-bearing service.
+  // Fulfill the session endpoint inside Chrome, before it reaches the server.
+  // All other API/external requests fail closed, even with a configured local key.
   connection.on("Fetch.requestPaused", async ({ requestId, request }) => {
     const url = new URL(request.url);
-    if (url.origin !== baseUrl.origin || url.pathname.startsWith("/api/")) {
+    if (url.origin === baseUrl.origin && url.pathname === "/api/voice/session") {
+      sessionRequests.push(request.method);
+      const post = request.method === "POST";
+      const failed = post && sessionMode === "error";
+      await connection.send("Fetch.fulfillRequest", {
+        requestId, responseCode: failed ? 502 : 200,
+        responseHeaders: [{ name: "Content-Type", value: post && !failed ? "application/sdp" : "application/json" }],
+        body: Buffer.from(post
+          ? failed ? JSON.stringify({ error: "connection-failed" }) : "v=0\r\nm=audio 9 UDP/TLS/RTP/SAVPF 111\r\n"
+          : JSON.stringify(sessionMode === "unavailable" ? { available: false, reason: "not-configured" } : { available: true })).toString("base64"),
+      });
+    } else if (url.origin !== baseUrl.origin || url.pathname.startsWith("/api/")) {
       errors.push(`Unexpected network request blocked: ${url.origin}${url.pathname}`);
       await connection.send("Fetch.failRequest", { requestId, errorReason: "BlockedByClient" });
     } else {
@@ -285,6 +454,9 @@ try {
   await connection.send("Page.enable");
   await connection.send("Runtime.enable");
   await connection.send("Fetch.enable", { patterns: [{ urlPattern: "http*" }] });
+  await connection.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(${installVoiceBrowserFakes.toString()})()`,
+  });
   await connection.send("Page.addScriptToEvaluateOnNewDocument", {
     source: `(() => {
       const tracked = new Map();
@@ -307,16 +479,8 @@ try {
         tracked.get(this)?.get(type)?.delete(listener);
         return originalRemove.call(this, type, listener, options);
       };
-      let microphoneRequests = 0;
-      if (navigator.mediaDevices) {
-        navigator.mediaDevices.getUserMedia = async () => {
-          microphoneRequests++;
-          throw new DOMException('Smoke tests must not request real capture', 'NotAllowedError');
-        };
-      }
       window.__signalSmoke = {
         snapshot: () => ({
-          microphoneRequests,
           documentListeners: Object.fromEntries(Array.from(tracked.get(document) ?? [],
             ([type, listeners]) => [type, listeners.size])),
           canvasListeners: Array.from(tracked).filter(([target]) => target instanceof HTMLCanvasElement)
@@ -335,14 +499,15 @@ try {
   await waitFor("window.__signalSmoke.snapshot().canvasListeners > 0", "canvas hydration");
   const initialListeners = await evaluate("window.__signalSmoke.snapshot()");
   assert.equal(initialListeners.canvasListeners, 2, "Strict Mode leaves one canvas listener pair");
-  assert.equal(initialListeners.microphoneRequests, 0, "No capture before explicit Start");
+  assert.equal((await evaluate("window.__voiceSmoke.snapshot()")).microphoneRequests, 0, "No capture before explicit Start");
+  assert.deepEqual(sessionRequests, [], "No session request before explicit Start");
   assert.match(await evaluate("document.querySelector('.voice-controls').innerText"),
-    /unavailable|not configured|not connected|setup|no.*provider/i,
-    "Product honestly identifies missing live voice setup");
+    /OpenAI[\s\S]*microphone audio[\s\S]*remote processing[\s\S]*AI-generated voice/i,
+    "Remote processing and synthetic voice are disclosed before Start");
   await clickButton("Start conversation");
   await waitFor("document.querySelector('.voice-controls__notice')", "configuration fallback");
   assert.match(await evaluate("document.querySelector('.voice-controls').innerText"), /mic(?:rophone)?\s*(?:is\s*)?off/i);
-  assert.equal((await evaluate("window.__signalSmoke.snapshot()")).microphoneRequests, 0);
+  assert.equal((await evaluate("window.__voiceSmoke.snapshot()")).microphoneRequests, 0);
   checks.push("Missing provider stays explicit; Start keeps microphone off");
 
   await evaluate("document.querySelector('#signal-prompt').focus()");
@@ -367,14 +532,18 @@ try {
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.prompt-composer')).transitionDuration"), "0s");
   checks.push(`375px viewport fits; Canvas DPR ${layout.dpr.toFixed(2)}; reduced-motion styles respond`);
 
+  await productVoiceCheck();
+
   for (let index = 0; index < 2; index++) {
     await evaluate("document.querySelector('a[href=\"/system\"]').click()");
     await waitFor("document.querySelector('#system-behavior')", "system route");
     await clickButton("Responding", "document.querySelector('[aria-label=\"Signal behavior\"]')");
     await waitFor("document.querySelector('#system-behavior').textContent === 'Responding'", "existing behavior controls");
     await layoutCheck();
+    const fixtureCapture = await evaluate("window.__voiceSmoke.snapshot().microphoneRequests");
     if (index === 0) await fixtureCheck();
     else await waitFor("document.querySelector('#voice-fixture').dataset.voiceSession === 'disconnected'", "fixture remount starts disconnected");
+    assert.equal(await evaluate("window.__voiceSmoke.snapshot().microphoneRequests"), fixtureCapture, "System fixture never acquires browser media");
     await evaluate("document.querySelector('a[href=\"/\"]').click()");
     await waitFor("document.querySelector('#signal-prompt')", "product remount");
     await delay(150);
@@ -399,7 +568,8 @@ try {
   assert.deepEqual(errors, [], "Browser reported errors");
   const version = await connection.send("Browser.getVersion");
   console.log(JSON.stringify({ browser: version.product, baseUrl: baseUrl.origin, checks, screenshots,
-    limitations: "Unavailable-provider/local-fixture checks only. No real microphone, audible output, paid calls, or acoustic latency measurements." }, null, 2));
+    simulatedSessionRequests: sessionRequests,
+    limitations: "Actual UI with injected media/peer/provider events and intercepted session responses; system fixture remains fake. No real microphone, WebRTC audio, paid calls, acoustic echo or latency measurements." }, null, 2));
 } catch (error) {
   if (errors.length) console.error(JSON.stringify({ browserErrors: errors }, null, 2));
   throw error;

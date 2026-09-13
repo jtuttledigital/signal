@@ -9,10 +9,16 @@
 
 **Conversational voice slice (September 2026):** The separately authorized
 [voice handoff](SIGNAL_VOICE_CODEX_HANDOFF.md) extends the established baseline.
-The provider-neutral controller, cancellation/history contract, product controls,
-and deterministic `/system` fixture are implemented. No provider or credentials
-were configured; live voice remains pending provider selection, secure adapter
-implementation, and real hardware validation. Existing v0.1 non-goals remain
+The provider-neutral controller, provider-managed history contract, local-only
+server endpoint and OpenAI Realtime WebRTC adapter are implemented. The product
+UI now uses the adapter, discloses remote audio processing before Start, and
+labels generated/interrupted transcripts without claiming exact heard words.
+Inactive/unavailable voice preserves typed simulation; `/system` retains its fake.
+Node tests and browser checks with injected media, peers and intercepted session
+responses pass. Real microphone/audio, echo handling, continuity and latency
+remain unverified pending local setup and explicitly authorized paid testing.
+Checkpoint `29bd8d2` captures the completed endpoint/contract/adapter work;
+`35b64d3` and `v0.2.0-pre-conversation` are preserved. Existing v0.1 non-goals remain
 historical scope rather than a prohibition on this explicitly authorized slice.
 See [implementation, checkpoint and verification](SIGNAL_VOICE_IMPLEMENTATION.md).
 

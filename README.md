@@ -4,15 +4,16 @@ A continuous visual language for AI presence, attention, listening, cognition,
 response, and resolution.
 
 SIGNAL is a portfolio-quality product prototype built around one deterministic
-Canvas signal. The Product Experience uses a clearly disclosed local simulation;
-no AI model, microphone, authentication, or database is connected.
+Canvas signal. Typed input uses a disclosed local simulation while voice is off.
+The conversational voice branch connects OpenAI Realtime over WebRTC through the
+existing session controller and a server-only, local-development session endpoint.
+Start discloses remote audio processing; generated transcripts may include words
+that were never played. `/system` keeps its deterministic, silent fake adapter.
 
-The conversational voice branch adds a provider-neutral session controller,
-interruption and playback-drain handling, compact voice controls, and a
-deterministic `/system` fixture. **Live voice still needs a selected provider
-and its adapter.** Start conversation reports this honestly and leaves typed
-input available. See [voice implementation and setup](docs/SIGNAL_VOICE_IMPLEMENTATION.md)
-for the checkpoint, architecture, testing and remaining requirements.
+**UI integration is validated with simulated browser media and provider events;
+real microphone/audio conversation is not yet validated.** No API key is needed
+for the smoke tests. See [voice implementation and setup](docs/SIGNAL_VOICE_IMPLEMENTATION.md)
+for checkpoints, architecture, verification and live-test limits.
 
 The implemented v0.1 Product Experience includes the deterministic single-path
 baseline, semantic behavior lifecycle, oscillator and attractor motion,
@@ -42,7 +43,7 @@ engine remains the deterministic fallback. See the
 
 ## Routes
 
-- `/` — responsive Product Shell with the complete local interaction lifecycle
+- `/` — responsive Product Shell with typed simulation and optional local-development voice
 - `/system` — temporary motion-review surface with manual behavior selection
 
 The main route intentionally contains no tuning or debug controls. A full
@@ -80,6 +81,22 @@ npm install
 npm run dev
 ```
 
+For the first real conversation, after authorizing paid testing:
+
+1. Copy `.env.example` to `.env.local` only if that file does not already exist.
+   Set `OPENAI_API_KEY` locally to an OpenAI project key with API billing/credits
+   and access to the configured Realtime and transcription models. Keep it
+   server-only; never paste it into chat or use a `NEXT_PUBLIC_` prefix.
+2. Restart `npm run dev` and open `http://127.0.0.1:3000` in Chrome. Keep the server
+   on loopback. The voice endpoint intentionally rejects production use.
+3. Start, allow the microphone, and wait for **Ready to listen**. Ask a question;
+   interrupt the spoken answer by speaking a correction, then ask a follow-up.
+   Separately try Interrupt and Escape during replies. Confirm old audio stops,
+   the next reply follows the correction, and End turns the microphone off.
+
+Real audio, echo handling, conversational continuity and latency still need this
+hands-on validation; passing mocked checks does not establish them.
+
 ## Verification
 
 ```bash
@@ -90,6 +107,10 @@ npm run build
 # With npm run dev running and Chrome installed:
 npm run test:browser
 ```
+
+The browser smoke runner injects media and peer fakes, fulfills all session
+requests before they reach the server, and blocks other API/external requests.
+It cannot create a paid session even if the local server has a key configured.
 
 ## Current phases
 
@@ -107,4 +128,5 @@ npm run test:browser
 - Direction V2 controlled secondary-path prototype (`/system` only) — complete
 - Direction V2 divergence and rejoining grammar — complete
 - Conversational voice provider-neutral controller, UI and fixtures — implemented
-- Live conversational provider and hardware validation — awaiting provider selection
+- OpenAI session endpoint, WebRTC adapter and product UI — implemented, simulated checks pass
+- Real microphone/speaker and provider validation — pending local setup and authorized paid testing
