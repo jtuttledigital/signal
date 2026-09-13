@@ -7,6 +7,15 @@
 **Deployment:** Vercel  
 **Initial release:** v0.1
 
+**Conversational voice slice (September 2026):** The separately authorized
+[voice handoff](SIGNAL_VOICE_CODEX_HANDOFF.md) extends the established baseline.
+The provider-neutral controller, cancellation/history contract, product controls,
+and deterministic `/system` fixture are implemented. No provider or credentials
+were configured; live voice remains pending provider selection, secure adapter
+implementation, and real hardware validation. Existing v0.1 non-goals remain
+historical scope rather than a prohibition on this explicitly authorized slice.
+See [implementation, checkpoint and verification](SIGNAL_VOICE_IMPLEMENTATION.md).
+
 ---
 
 ## 1. Product Summary

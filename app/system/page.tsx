@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useState } from "react";
+import { VoiceFixture } from "@/components/voice/VoiceFixture";
 
 import { SignalCanvas } from "@/components/signal/SignalCanvas";
 import {
@@ -447,6 +448,7 @@ export default function SystemPage() {
           </label>
         </div>
       </section>
+      <VoiceFixture />
     </main>
   );
 }

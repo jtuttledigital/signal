@@ -6,6 +6,7 @@ import type { FormEvent, KeyboardEvent } from "react";
 import { SignalCanvas } from "@/components/signal/SignalCanvas";
 import type { SignalBehavior } from "@/components/signal/signal-types";
 import { useSignalController } from "@/hooks/useSignalController";
+import { getVoiceStatus, VoiceControls, VoiceTranscript } from "@/components/voice/VoiceControls";
 
 const PRODUCT_BEHAVIOR_LABELS = {
   presence: "Present",
@@ -26,8 +27,16 @@ export default function ProductPage() {
     handleFocus,
     handlePromptChange,
     submit,
+    voice,
+    voiceActive,
+    voiceRenderIntent,
+    voiceOscillatorParameters,
+    startConversation,
+    endConversation,
+    interruptConversation,
   } = useSignalController();
-  const canSubmit = prompt.trim().length > 0;
+  const canSubmit = prompt.trim().length > 0 && (!voiceActive || (voice.session === "connected" && voice.supportsText));
+  const showTranscript = voiceActive;
   const responseCopy =
     response ||
     (behavior === "reasoning"
@@ -40,7 +49,7 @@ export default function ProductPage() {
   };
 
   const handleKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === "Enter" && !event.shiftKey) {
+    if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
       event.preventDefault();
       event.currentTarget.form?.requestSubmit();
     }
@@ -62,26 +71,35 @@ export default function ProductPage() {
         <SignalCanvas
           behavior={behavior}
           settled={isListeningSettled}
+          renderIntent={voiceRenderIntent}
+          oscillatorParameters={voiceOscillatorParameters}
         />
         <p className="behavior-status" aria-live="polite">
           <span className="behavior-status__indicator" aria-hidden="true" />
           <span id="active-behavior">
-            {PRODUCT_BEHAVIOR_LABELS[behavior]}
+            {voiceActive ? getVoiceStatus(voice) : PRODUCT_BEHAVIOR_LABELS[behavior]}
           </span>
         </p>
       </section>
+
+      <VoiceControls
+        voice={voice}
+        onStart={startConversation}
+        onEnd={endConversation}
+        onInterrupt={interruptConversation}
+      />
 
       <section
         className="response-region"
         aria-labelledby="response-region-title"
       >
         <div className="response-region__heading">
-          <h2 id="response-region-title">Response</h2>
-          <p>Simulated locally · no AI model connected</p>
+          <h2 id="response-region-title">{showTranscript ? "Conversation" : "Response"}</h2>
+          <p>{showTranscript ? "Session transcript · not saved" : "Simulated locally · no AI model connected"}</p>
         </div>
-        <output aria-live="polite" aria-atomic="false">
-          {responseCopy}
-        </output>
+        {showTranscript ? <VoiceTranscript voice={voice} /> : (
+          <output aria-live="polite" aria-atomic="false">{responseCopy}</output>
+        )}
       </section>
 
       <form

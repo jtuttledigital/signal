@@ -7,6 +7,13 @@ SIGNAL is a portfolio-quality product prototype built around one deterministic
 Canvas signal. The Product Experience uses a clearly disclosed local simulation;
 no AI model, microphone, authentication, or database is connected.
 
+The conversational voice branch adds a provider-neutral session controller,
+interruption and playback-drain handling, compact voice controls, and a
+deterministic `/system` fixture. **Live voice still needs a selected provider
+and its adapter.** Start conversation reports this honestly and leaves typed
+input available. See [voice implementation and setup](docs/SIGNAL_VOICE_IMPLEMENTATION.md)
+for the checkpoint, architecture, testing and remaining requirements.
+
 The implemented v0.1 Product Experience includes the deterministic single-path
 baseline, semantic behavior lifecycle, oscillator and attractor motion,
 responsive Product Shell, reduced-motion support, and a focused `/system`
@@ -80,6 +87,8 @@ npm run lint
 npm test
 npx tsc --noEmit --ignoreDeprecations 6.0
 npm run build
+# With npm run dev running and Chrome installed:
+npm run test:browser
 ```
 
 ## Current phases
@@ -97,3 +106,5 @@ npm run build
 - Direction V2 rendering intent adapter — complete
 - Direction V2 controlled secondary-path prototype (`/system` only) — complete
 - Direction V2 divergence and rejoining grammar — complete
+- Conversational voice provider-neutral controller, UI and fixtures — implemented
+- Live conversational provider and hardware validation — awaiting provider selection

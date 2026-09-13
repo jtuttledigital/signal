@@ -56,7 +56,7 @@ textarea {
   margin: 0 auto;
   padding: clamp(0.85rem, 2vw, 1.75rem);
   display: grid;
-  grid-template-rows: auto minmax(20rem, 1fr) auto auto auto;
+  grid-template-rows: auto minmax(20rem, 1fr) auto auto auto auto;
   align-content: stretch;
   row-gap: clamp(0.4rem, 0.9vh, 0.7rem);
 }
@@ -233,6 +233,118 @@ textarea {
   color: var(--muted-quiet);
   font-size: 0.66rem;
   text-align: right;
+}
+
+.voice-controls {
+  width: min(100%, 46rem);
+  margin: 0.35rem auto;
+}
+
+.voice-controls__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.45rem 1rem;
+}
+
+.voice-controls button,
+.voice-fixture button {
+  min-height: 2.75rem;
+  padding: 0.5rem 0.7rem;
+  border: 1px solid var(--border);
+  border-radius: 0.5rem;
+  color: var(--foreground);
+  background: transparent;
+  cursor: pointer;
+}
+
+.voice-controls button:disabled,
+.voice-fixture button:disabled {
+  color: var(--muted-quiet);
+  cursor: not-allowed;
+}
+
+.voice-controls button:focus-visible,
+.voice-fixture button:focus-visible {
+  outline: 2px solid var(--signal);
+  outline-offset: 3px;
+}
+
+.voice-controls p {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.73rem;
+  line-height: 1.5;
+}
+
+.voice-controls .voice-controls__notice {
+  margin-top: 0.5rem;
+}
+
+.voice-controls__shortcut {
+  color: var(--muted);
+  font-size: 0.72rem;
+}
+
+.voice-transcript {
+  max-height: 11rem;
+  overflow-y: auto;
+  overflow-wrap: anywhere;
+  padding-right: 0.4rem;
+}
+
+.voice-transcript ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.voice-transcript li {
+  display: grid;
+  grid-template-columns: 3.5rem minmax(0, 1fr);
+  gap: 0.5rem;
+  padding-top: 0.6rem;
+}
+
+.voice-transcript li > span,
+.voice-transcript small,
+.voice-transcript__interim,
+.voice-transcript__empty {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
+.voice-transcript li p {
+  margin: 0;
+  color: #cbd1d7;
+  font-size: 0.9rem;
+  line-height: 1.5;
+}
+
+.voice-transcript__interim span {
+  font-size: 0.7rem;
+}
+
+.voice-fixture {
+  padding-top: 1.25rem;
+  border-top: 1px solid var(--border);
+}
+
+.voice-fixture > p {
+  max-width: 48rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+  line-height: 1.6;
+}
+
+.voice-fixture__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.voice-fixture .signal-canvas {
+  height: 20rem;
 }
 
 .system-page {
@@ -452,7 +564,7 @@ textarea {
   .product-shell {
     min-height: 42rem;
     padding: 0.9rem clamp(1rem, 4vw, 1.5rem);
-    grid-template-rows: auto minmax(18rem, 1fr) auto auto auto;
+    grid-template-rows: auto minmax(18rem, 1fr) auto auto auto auto;
   }
 
   .product-signal {

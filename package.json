@@ -6,7 +6,8 @@
     "dev": "next dev",
     "build": "next build",
     "lint": "eslint .",
-    "test": "node --experimental-default-type=module --test --experimental-strip-types components/signal/*.test.mjs"
+    "test": "node --experimental-default-type=module --test --experimental-strip-types components/signal/*.test.mjs components/voice/*.test.mjs",
+    "test:browser": "node scripts/voice-browser-smoke.mjs"
   },
   "dependencies": {
     "next": "latest",

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 
 import {
   createSignalRuntimeState,
@@ -11,6 +11,13 @@ import type {
   SignalRuntimeEvent,
 } from "@/components/signal/signal-events";
 import type { SignalBehavior } from "@/components/signal/signal-types";
+import { SIGNAL_PRESETS } from "@/components/signal/signal-presets";
+import { adaptSignalExpressionToRenderIntent } from "@/components/signal/signal-render-intent";
+import type { SignalRenderIntent } from "@/components/signal/signal-render-intent";
+import type { OscillatorParameters } from "@/components/signal/signal-types";
+import { VoiceController } from "@/components/voice/voice-controller";
+import { getVoiceBehavior, getVoiceExpression, getVoiceOscillatorParameters } from "@/components/voice/voice-expression";
+import type { VoiceSnapshot, VoiceTransportFactory } from "@/components/voice/voice-types";
 
 const LISTENING_SETTLE_MS = 720;
 const COMPLETION_HOLD_MS = 2_400;
@@ -19,6 +26,10 @@ const SIMULATED_RESPONSE =
   "This is a local simulation. SIGNAL is using one continuous trace to express attention, cognition, response, and resolution without implying that a model is running.";
 
 type PendingTimer = ReturnType<typeof setTimeout>;
+
+function ownsVoiceInput(voice: VoiceSnapshot): boolean {
+  return voice.session === "connecting" || voice.session === "connected" || voice.session === "stopping";
+}
 
 function getRuntimeTimestamp(): number {
   return performance.now();
@@ -35,6 +46,13 @@ function getSimulatedWorkDuration(prompt: string, runId: number): number {
 }
 
 export interface SignalController {
+  readonly voice: VoiceSnapshot;
+  readonly voiceActive: boolean;
+  readonly voiceRenderIntent: SignalRenderIntent | null;
+  readonly voiceOscillatorParameters: OscillatorParameters | null;
+  readonly startConversation: () => void;
+  readonly endConversation: () => void;
+  readonly interruptConversation: () => void;
   readonly behavior: SignalBehavior;
   readonly isListeningSettled: boolean;
   readonly prompt: string;
@@ -47,7 +65,28 @@ export interface SignalController {
   readonly submit: () => void;
 }
 
-export function useSignalController(): SignalController {
+export function useSignalController(voiceTransportFactory?: VoiceTransportFactory): SignalController {
+  // One product controller arbitrates voice and the existing typed simulation.
+  // The factory is fixed for this mounted controller; sessions get fresh adapters.
+  const [voiceController] = useState(() => new VoiceController(voiceTransportFactory));
+  const voice = useSyncExternalStore(voiceController.subscribe, voiceController.getSnapshot, voiceController.getSnapshot);
+  const voiceActive = ownsVoiceInput(voice);
+  const voiceMotion = useMemo(() => {
+    if (!voiceActive) return null;
+    const behavior = getVoiceBehavior(voice);
+    const renderIntent = {
+      ...adaptSignalExpressionToRenderIntent(getVoiceExpression(voice)),
+      secondaryPathWeight: 0,
+      fieldInfluence: 0,
+    };
+    return {
+      behavior,
+      renderIntent,
+      oscillator: voice.turn === "listening" || voice.session !== "connected"
+        ? null
+        : getVoiceOscillatorParameters(SIGNAL_PRESETS[behavior].oscillator, renderIntent),
+    };
+  }, [voice, voiceActive]);
   const [behavior, setBehavior] = useState<SignalBehavior>("presence");
   const [isListeningSettled, setIsListeningSettled] = useState(false);
   const [prompt, setPrompt] = useState("");
@@ -112,6 +151,7 @@ export function useSignalController(): SignalController {
   }, []);
 
   const handleFocus = useCallback(() => {
+    if (ownsVoiceInput(voiceController.getSnapshot())) return;
     cancelPending("user-input");
     dispatchRuntimeEvent({
       type: "focus",
@@ -120,10 +160,14 @@ export function useSignalController(): SignalController {
     resetSimulationCopy();
     setIsListeningSettled(false);
     setBehavior("attention");
-  }, [cancelPending, dispatchRuntimeEvent, resetSimulationCopy]);
+  }, [cancelPending, dispatchRuntimeEvent, resetSimulationCopy, voiceController]);
 
   const handlePromptChange = useCallback(
     (value: string) => {
+      if (ownsVoiceInput(voiceController.getSnapshot())) {
+        setPrompt(value);
+        return;
+      }
       const runId = cancelPending("user-input");
       const hasText = value.trim().length > 0;
       const inputDelta = value.length - prompt.length;
@@ -169,10 +213,12 @@ export function useSignalController(): SignalController {
       prompt.length,
       resetSimulationCopy,
       schedule,
+      voiceController,
     ],
   );
 
   const handleBlur = useCallback(() => {
+    if (ownsVoiceInput(voiceController.getSnapshot())) return;
     if (sequenceActiveRef.current) {
       return;
     }
@@ -184,22 +230,28 @@ export function useSignalController(): SignalController {
     });
     setIsListeningSettled(prompt.trim().length > 0);
     setBehavior(prompt.trim().length > 0 ? "listening" : "presence");
-  }, [dispatchRuntimeEvent, prompt]);
+  }, [dispatchRuntimeEvent, prompt, voiceController]);
 
   const selectBehavior = useCallback(
     (nextBehavior: SignalBehavior) => {
+      voiceController.end();
       cancelPending("manual-override");
       setIsListeningSettled(false);
       setBehavior(nextBehavior);
       setResponseStatus("Manual behavior selected for visual QA.");
     },
-    [cancelPending],
+    [cancelPending, voiceController],
   );
 
   const submit = useCallback(() => {
     const submittedPrompt = prompt.trim();
 
     if (!submittedPrompt) {
+      return;
+    }
+
+    if (ownsVoiceInput(voiceController.getSnapshot())) {
+      if (voiceController.submitText(submittedPrompt)) setPrompt("");
       return;
     }
 
@@ -317,7 +369,43 @@ export function useSignalController(): SignalController {
       },
       workDuration,
     );
-  }, [cancelPending, dispatchRuntimeEvent, prompt, schedule]);
+  }, [cancelPending, dispatchRuntimeEvent, prompt, schedule, voiceController]);
+
+  const startConversation = useCallback(() => {
+    cancelPending("manual-override");
+    resetSimulationCopy();
+    setBehavior("presence");
+    setIsListeningSettled(false);
+    void voiceController.start();
+  }, [cancelPending, resetSimulationCopy, voiceController]);
+
+  const endConversation = useCallback(() => {
+    voiceController.end();
+    setBehavior("presence");
+    setIsListeningSettled(false);
+  }, [voiceController]);
+
+  useEffect(() => {
+    const onKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === "Escape" && voiceController.getSnapshot().canInterrupt) {
+        event.preventDefault();
+        voiceController.interrupt();
+      }
+    };
+    const onVisibility = () => {
+      if (document.hidden && ownsVoiceInput(voiceController.getSnapshot())) endConversation();
+    };
+    const onPageHide = () => voiceController.end();
+    document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("pagehide", onPageHide);
+    return () => {
+      document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("pagehide", onPageHide);
+      voiceController.end();
+    };
+  }, [endConversation, voiceController]);
 
   useEffect(() => {
     return () => {
@@ -327,7 +415,14 @@ export function useSignalController(): SignalController {
   }, [clearTimers]);
 
   return {
-    behavior,
+    voice,
+    voiceActive,
+    voiceRenderIntent: voiceMotion?.renderIntent ?? null,
+    voiceOscillatorParameters: voiceMotion?.oscillator ?? null,
+    startConversation,
+    endConversation,
+    interruptConversation: voiceController.interrupt,
+    behavior: voiceMotion?.behavior ?? behavior,
     isListeningSettled,
     prompt,
     response,
