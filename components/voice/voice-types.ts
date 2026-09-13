@@ -9,6 +9,8 @@ export interface VoiceMessage {
   readonly role: "user" | "assistant";
   readonly text: string;
   readonly interrupted?: boolean;
+  /** Generated transcripts may include words that were never played. */
+  readonly alignment?: "heard" | "generated";
 }
 
 export interface VoiceSnapshot {
@@ -37,15 +39,18 @@ export type VoiceEvent = Event<
   | { type: "playback-start"; responseId: string }
   // Supply only text known to have been heard, never a generated-text estimate.
   | { type: "playback-progress"; responseId: string; heardText: string; audioEndMs: number }
-  | { type: "playback-end"; responseId: string; heardText: string; audioEndMs: number }
+  // Offsets may be omitted only when the transport reconciles history itself.
+  | { type: "playback-end"; responseId: string; heardText?: string; audioEndMs?: number }
   | { type: "error"; code: VoiceErrorCode }
 >;
 
 export interface VoiceInterruption {
   readonly utteranceId: string;
   readonly responseId: string | null;
-  readonly heardText: string;
-  readonly audioEndMs: number;
+  readonly reason: "speech" | "manual" | "text";
+  /** Present only for transports with verified playback alignment. */
+  readonly heardText?: string;
+  readonly audioEndMs?: number;
 }
 
 /**
@@ -60,10 +65,15 @@ export interface VoiceInterruption {
  * Normalize speech-start before that utterance's transcripts, speech-end before
  * response-start, and at most one response-start per utterance. Playback progress
  * carries cumulative heardText and monotonic audioEndMs for that response.
+ * Provider-managed history does not require client word alignment: response-text
+ * remains a generated transcript, and interruption omits heardText/audioEndMs.
+ * Speech may already trigger provider cancellation; manual and typed interruption
+ * must explicitly stop output and reconcile history through the provider.
  */
 export interface VoiceTransport {
   readonly mode: "test" | "live";
   readonly supportsText: boolean;
+  readonly historyReconciliation?: "provider";
   connect(options: { signal: AbortSignal; onEvent: (event: VoiceEvent) => void }): Promise<void>;
   submitText(text: string, utteranceId: string): Promise<void>;
   interrupt(interruption: VoiceInterruption): Promise<void>;

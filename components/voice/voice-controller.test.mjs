@@ -5,8 +5,10 @@ import { VoiceController } from "./voice-controller.ts";
 import { FakeVoiceTransport } from "./fake-voice-transport.ts";
 
 async function connected(t, options = {}) {
+  const { providerHistory = false, ...controllerOptions } = options;
   const transport = new FakeVoiceTransport();
-  const controller = new VoiceController(() => transport, { settleMs: 100, ...options });
+  if (providerHistory) transport.historyReconciliation = "provider";
+  const controller = new VoiceController(() => transport, { settleMs: 100, ...controllerOptions });
   t.after(() => controller.dispose());
   const start = controller.start();
   assert.equal(controller.getSnapshot().session, "connecting");
@@ -100,7 +102,7 @@ test("speech interruption clears output synchronously and reconciles only heard 
   assert.equal(transport.generationCancelCount, 1);
   assert.equal(transport.microphoneActive, true);
   assert.equal(controller.getSnapshot().turn, "user-speaking");
-  assert.deepEqual(transport.reconciliations, [{ utteranceId: "u1", responseId: "r1", heardText: "Hello there.", audioEndMs: 640 }]);
+  assert.deepEqual(transport.reconciliations, [{ utteranceId: "u1", responseId: "r1", reason: "speech", heardText: "Hello there.", audioEndMs: 640 }]);
   assert.deepEqual(controller.getSnapshot().transcript.at(-1), { id: "assistant:r1", role: "assistant", text: "Hello there.", interrupted: true });
 
   transport.emitLate({ type: "response-text", responseId: "r1", text: "Stale content" });
@@ -132,6 +134,7 @@ test("repeated manual interrupts are idempotent and queued unheard text is exclu
   assert.equal(controller.getSnapshot().session, "connected");
   assert.equal(transport.outputClearCount, 1);
   assert.equal(transport.reconciliations[0].heardText, "");
+  assert.equal(transport.reconciliations[0].reason, "manual");
   assert.equal(controller.getSnapshot().transcript.length, 1);
 });
 
@@ -273,7 +276,7 @@ test("an old cancellation failure cannot close a newly started session", async (
   assert.equal(controller.getSnapshot().session, "connected");
 });
 
-for (const code of ["permission-denied", "no-device", "unsupported", "connection"]) {
+for (const code of ["not-configured", "permission-denied", "no-device", "unsupported", "connection"]) {
   test(`${code} during startup releases resources and remains restartable`, async () => {
     const transport = new FakeVoiceTransport();
     const controller = new VoiceController(() => transport);
@@ -297,6 +300,7 @@ test("typed submission interrupts output and preserves exactly one final user me
   assert.equal(controller.submitText("  A typed follow-up  "), true);
   assert.equal(transport.outputActive, false);
   assert.equal(controller.getSnapshot().turn, "awaiting-reply");
+  assert.equal(transport.interruptions[0].reason, "text");
   assert.equal(transport.submissions.length, 1);
   const { utteranceId, text } = transport.submissions[0];
   assert.equal(text, "A typed follow-up");
@@ -375,4 +379,75 @@ test("bounded session guard closes the session instead of forgetting stale event
   assert.equal(controller.getSnapshot().session, "error");
   assert.equal(controller.getSnapshot().microphone, "off");
   assert.equal(transport.listenerCount, 0);
+});
+
+for (const reason of ["speech", "manual", "text"]) {
+  test(`provider-managed ${reason} interruption retains generated text without inventing heard alignment`, async (t) => {
+    const { controller, transport } = await connected(t, { providerHistory: true });
+    userTurn(transport, "u1");
+    transport.emit({ type: "response-start", utteranceId: "u1", responseId: "r1" });
+    const text = "Some of this generated response may never have been heard.";
+    transport.emit({ type: "response-text", responseId: "r1", text });
+    transport.emit({ type: "playback-start", responseId: "r1" });
+    assert.deepEqual(controller.getSnapshot().transcript.at(-1), {
+      id: "assistant:r1", role: "assistant", text, alignment: "generated",
+    });
+
+    if (reason === "speech") transport.emit({ type: "speech-start", utteranceId: "u2" });
+    else if (reason === "text") assert.equal(controller.submitText("Let me clarify."), true);
+    else controller.interrupt();
+
+    assert.equal(transport.outputActive, false);
+    assert.deepEqual(transport.interruptions, [{ utteranceId: "u1", responseId: "r1", reason }]);
+    assert.deepEqual(controller.getSnapshot().transcript.find((message) => message.id === "assistant:r1"), {
+      id: "assistant:r1", role: "assistant", text, alignment: "generated", interrupted: true,
+    });
+    const snapshot = controller.getSnapshot();
+    transport.emitLate({ type: "response-text", responseId: "r1", text: "Stale generated text" });
+    transport.emitLate({ type: "playback-start", responseId: "r1" });
+    transport.emitLate({ type: "playback-end", responseId: "r1" });
+    transport.emitLate({ type: "response-complete", responseId: "r1" });
+    assert.strictEqual(controller.getSnapshot(), snapshot);
+  });
+}
+
+test("provider-managed playback completion needs no heard prefix or guessed audio offset", async (t) => {
+  const { controller, transport } = await connected(t, { providerHistory: true });
+  userTurn(transport, "u1");
+  transport.emit({ type: "response-start", utteranceId: "u1", responseId: "r1" });
+  transport.emit({ type: "response-text", responseId: "r1", text: "A complete generated response." });
+  transport.emit({ type: "playback-start", responseId: "r1" });
+  transport.emit({ type: "response-complete", responseId: "r1" });
+  assert.equal(controller.getSnapshot().turn, "assistant-speaking");
+  transport.emit({ type: "playback-end", responseId: "r1" });
+  assert.equal(controller.getSnapshot().turn, "settling");
+  assert.deepEqual(controller.getSnapshot().transcript.at(-1), {
+    id: "assistant:r1", role: "assistant", text: "A complete generated response.", alignment: "generated",
+  });
+});
+
+test("aligned transports still require valid monotonic playback offsets and verified heard text", async (t) => {
+  const { controller, transport } = await connected(t);
+  speaking(transport);
+  transport.emit({ type: "response-complete", responseId: "r1" });
+  const snapshot = controller.getSnapshot();
+  for (const fields of [{}, { audioEndMs: 900 }, { heardText: "Unknown" }, { audioEndMs: 600, heardText: "Regressed" }, { audioEndMs: Number.NaN, heardText: "Invalid" }]) {
+    transport.emit({ type: "playback-end", responseId: "r1", ...fields });
+    assert.strictEqual(controller.getSnapshot(), snapshot);
+  }
+  transport.emit({ type: "playback-end", responseId: "r1", heardText: "Hello there. Finished.", audioEndMs: 1_000 });
+  assert.equal(controller.getSnapshot().turn, "settling");
+  assert.equal(controller.getSnapshot().transcript.at(-1).text, "Hello there. Finished.");
+  assert.equal(controller.getSnapshot().transcript.at(-1).alignment, undefined);
+});
+
+test("ending a provider-managed response marks the displayed generated transcript interrupted", async (t) => {
+  const { controller, transport } = await connected(t, { providerHistory: true });
+  userTurn(transport, "u1");
+  transport.emit({ type: "response-start", utteranceId: "u1", responseId: "r1" });
+  transport.emit({ type: "response-text", responseId: "r1", text: "Generated before End." });
+  controller.end();
+  assert.deepEqual(controller.getSnapshot().transcript.at(-1), {
+    id: "assistant:r1", role: "assistant", text: "Generated before End.", alignment: "generated", interrupted: true,
+  });
 });

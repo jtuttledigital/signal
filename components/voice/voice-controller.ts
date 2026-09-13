@@ -1,6 +1,7 @@
 import type {
   VoiceErrorCode,
   VoiceEvent,
+  VoiceInterruption,
   VoiceMessage,
   VoiceSnapshot,
   VoiceTransport,
@@ -30,6 +31,7 @@ interface Response {
   audible: boolean;
   heardText: string;
   audioEndMs: number;
+  generatedText: string | null;
 }
 
 function initialSnapshot(configured: boolean): VoiceSnapshot {
@@ -49,7 +51,7 @@ function initialSnapshot(configured: boolean): VoiceSnapshot {
 
 function errorCode(error: unknown): VoiceErrorCode {
   if (error && typeof error === "object") {
-    if ("code" in error && ["permission-denied", "no-device", "unsupported", "connection", "playback"].includes(String(error.code))) {
+    if ("code" in error && ["not-configured", "permission-denied", "no-device", "unsupported", "connection", "playback"].includes(String(error.code))) {
       return error.code as VoiceErrorCode;
     }
     if ("name" in error) {
@@ -148,21 +150,28 @@ export class VoiceController {
   };
 
   interrupt = (): void => {
+    this.interruptResponse("manual");
+  };
+
+  private interruptResponse(reason: VoiceInterruption["reason"]): void {
     if (this.snapshot.session !== "connected" || !this.snapshot.canInterrupt || !this.transport) return;
     const utterance = this.currentUtteranceId ? this.utterances.get(this.currentUtteranceId) : undefined;
     if (!utterance || utterance.cancelled) return;
 
     const response = this.response;
-    const interruption = {
+    const interruption: VoiceInterruption = {
       utteranceId: utterance.id,
       responseId: response?.id ?? null,
-      heardText: response?.heardText ?? "",
-      audioEndMs: response?.audioEndMs ?? 0,
+      reason,
+      ...(this.transport.historyReconciliation === "provider" ? {} : {
+        heardText: response?.heardText ?? "",
+        audioEndMs: response?.audioEndMs ?? 0,
+      }),
     };
     utterance.cancelled = true;
     this.response = null;
     this.clearSettle();
-    if (response) this.recordHeard(response, true);
+    if (response) this.recordResponse(response, true);
     // Invalidate first: synchronous adapter callbacks cannot restore cancelled output.
     this.update({ turn: "interrupted", canInterrupt: false });
     const generation = this.generation;
@@ -176,13 +185,13 @@ export class VoiceController {
     } catch {
       this.fail("connection");
     }
-  };
+  }
 
   submitText = (value: string): boolean => {
     const text = value.trim().slice(0, MAX_TEXT_LENGTH);
     if (!text || this.snapshot.session !== "connected" || !this.snapshot.supportsText || !this.transport) return false;
     const utteranceId = `typed:${this.snapshot.sessionId}:${++this.typedCount}`;
-    const utterance = this.beginUtterance(utteranceId);
+    const utterance = this.beginUtterance(utteranceId, "text");
     if (!utterance || !this.transport || this.snapshot.session !== "connected") return false;
     utterance.ended = true;
     utterance.final = true;
@@ -221,7 +230,7 @@ export class VoiceController {
     if (event.type === "speech-start") {
       const known = this.utterances.get(event.utteranceId);
       if (known?.started || known?.ended || known?.cancelled || (known && known.id !== this.currentUtteranceId)) return;
-      const utterance = known ?? this.beginUtterance(event.utteranceId);
+      const utterance = known ?? this.beginUtterance(event.utteranceId, "speech");
       if (!utterance || this.snapshot.session !== "connected") return;
       utterance.started = true;
       this.clearSettle();
@@ -259,7 +268,7 @@ export class VoiceController {
       this.responseIds.add(event.responseId);
       utterance.responseId = event.responseId;
       this.clearSettle();
-      this.response = { id: event.responseId, utteranceId: utterance.id, generationDone: false, playbackDrained: false, audible: false, heardText: "", audioEndMs: 0 };
+      this.response = { id: event.responseId, utteranceId: utterance.id, generationDone: false, playbackDrained: false, audible: false, heardText: "", audioEndMs: 0, generatedText: this.transport?.historyReconciliation === "provider" ? "" : null };
       this.update({ turn: "awaiting-reply", canInterrupt: true });
       return;
     }
@@ -268,8 +277,12 @@ export class VoiceController {
     if (!response || response.id !== event.responseId) return;
     switch (event.type) {
       case "response-text":
-        // Generated text can run ahead of audio. Only verified heard text enters
-        // the shared transcript; there is no synthetic text-to-audio alignment.
+        // Provider transcripts can run ahead of audio. Display them as generated,
+        // without claiming that their words have already been heard.
+        if (response.generatedText !== null) {
+          response.generatedText = event.text.slice(0, MAX_TEXT_LENGTH);
+          this.recordResponse(response);
+        }
         break;
       case "response-complete":
         response.generationDone = true;
@@ -281,27 +294,31 @@ export class VoiceController {
         this.update({ turn: "assistant-speaking", canInterrupt: true });
         break;
       case "playback-progress":
+        if (response.generatedText !== null) return;
         if (response.playbackDrained || !Number.isFinite(event.audioEndMs) || event.audioEndMs < response.audioEndMs) return;
         response.heardText = event.heardText.slice(0, MAX_TEXT_LENGTH);
         response.audioEndMs = Math.max(0, event.audioEndMs);
-        this.recordHeard(response);
+        this.recordResponse(response);
         break;
       case "playback-end":
-        if (response.playbackDrained || !Number.isFinite(event.audioEndMs) || event.audioEndMs < response.audioEndMs) return;
-        response.audioEndMs = event.audioEndMs;
+        if (response.playbackDrained) return;
+        if (response.generatedText === null) {
+          if (typeof event.heardText !== "string" || typeof event.audioEndMs !== "number" || !Number.isFinite(event.audioEndMs) || event.audioEndMs < response.audioEndMs) return;
+          response.audioEndMs = event.audioEndMs;
+          response.heardText = event.heardText.slice(0, MAX_TEXT_LENGTH);
+        }
         response.playbackDrained = true;
         response.audible = false;
-        response.heardText = event.heardText.slice(0, MAX_TEXT_LENGTH);
-        this.recordHeard(response);
+        this.recordResponse(response);
         if (!response.generationDone) this.update({ turn: "awaiting-reply" });
         this.finishIfDrained(response);
         break;
     }
   }
 
-  private beginUtterance(id: string): Utterance | undefined {
+  private beginUtterance(id: string, reason: "speech" | "text"): Utterance | undefined {
     if (this.utterances.size >= MAX_SESSION_UTTERANCES) { this.fail("connection"); return; }
-    if (this.snapshot.canInterrupt) this.interrupt();
+    if (this.snapshot.canInterrupt) this.interruptResponse(reason);
     if (this.snapshot.session !== "connected") return;
     this.clearSettle();
     const utterance: Utterance = { id, order: this.utterances.size, started: false, ended: false, final: false, cancelled: false, responseId: null };
@@ -331,9 +348,10 @@ export class VoiceController {
     this.settleTimer = null;
   }
 
-  private recordHeard(response: Response, interrupted = false): void {
-    if (!response.heardText.trim()) return;
-    this.addMessage({ id: `assistant:${response.id}`, role: "assistant", text: response.heardText, ...(interrupted ? { interrupted: true } : {}) }, response.utteranceId);
+  private recordResponse(response: Response, interrupted = false): void {
+    const text = response.generatedText ?? response.heardText;
+    if (!text.trim()) return;
+    this.addMessage({ id: `assistant:${response.id}`, role: "assistant", text, ...(response.generatedText !== null ? { alignment: "generated" as const } : {}), ...(interrupted ? { interrupted: true } : {}) }, response.utteranceId);
   }
 
   private addMessage(message: VoiceMessage, utteranceId: string): void {
@@ -357,7 +375,7 @@ export class VoiceController {
     const abort = this.abort;
     this.transport = null;
     this.abort = null;
-    if (this.response) this.recordHeard(this.response, true);
+    if (this.response) this.recordResponse(this.response, true);
     this.response = null;
     // Invalidate before abort/disconnect, since either may synchronously emit.
     abort?.abort();

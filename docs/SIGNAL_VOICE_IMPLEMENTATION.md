@@ -2,10 +2,105 @@
 
 ## Status and checkpoint
 
-The provider-neutral slice is implemented. **Live voice is not implemented or
-validated.** No provider, model, transport credentials, or local environment
-files were present during the repository audit. The handoff explicitly requires
-provider-neutral work first in this situation. No paid API calls were made.
+**Current status — September 13, 2026:** The provider-neutral slice is complete
+and checkpointed. OpenAI Realtime over WebRTC has been selected. The local-only
+server session endpoint and provider-managed transcript contract are implemented
+and pass non-paid checks. The browser adapter now passes injected-browser tests
+and remains unwired from the product. **Live conversation is not complete or
+validated.**
+No paid API calls have been made.
+
+### Latest milestone: adapter validation with injected browser fakes
+
+Added `components/voice/openai-realtime-transport.test.mjs` using the existing
+Node test runner and the adapter's existing `RealtimePlatform` injection point.
+Its fetch, microphone, peer, data channel, media element and tracks are fakes;
+no browser device or network provider is used. Tests exercise the real adapter
+and controller together, plus direct adapter teardown.
+
+The 45 focused tests cover SDP connection and readiness, unsupported APIs,
+permission denial, late permission grants/denials, startup timeout, handshake
+failures, playback readiness, generation versus drain, automatic speech versus
+manual/text interruption, pending-response cancellation, history acknowledgement
+ordering, stale/duplicate events, rapid session replacement, playback errors,
+and listener/track/timer cleanup.
+
+Tests exposed and fixed these defects in the drafted adapter:
+
+- End during a synchronous microphone-status callback could still acquire a
+  device or construct audio/peer resources. Startup now checks for closure after
+  those callbacks. Already-closed adapters cannot restart acquisition.
+- Unsupported direct connection left an abort listener installed. The capability
+  check now shares the startup error-cleanup path.
+- A late clear acknowledgement from a cancelled response could mute the next
+  reply. Acknowledgements only mute their own current turn.
+- Unexpected playback after a completed drain or reconciled cancellation could
+  reuse the shared media track. The adapter now ends the session on that invalid
+  sequence rather than risking stale audio or clearing a newer reply.
+- Late audio metadata for a previously silent, reconciled response could issue
+  a new session-wide clear. A completed reconciliation is now terminal for
+  cancellation commands.
+
+Automatic speech interruption is tested with **no duplicate client cancel/clear**;
+it waits for the provider's cancellation/drain acknowledgement before creating
+the next reply. Manual interruption tests invoke the shared controller method
+used by the button and Escape, and require explicit cancel followed by output
+clear when generation/audio are active. They also cover already-finished
+generation with queued audio and responses created after cancellation. No DOM
+button or keyboard event was exercised in this milestone.
+
+Generated transcript text is preserved and marked interrupted; tests assert that
+no exact heard prefix/audio offset or client transcript truncation is invented.
+These assertions validate the adapter's use of provider-managed history events,
+not the behavior of a real OpenAI session.
+
+Only the adapter, its new test file, and this report were edited during this
+milestone. Endpoint code, UI, controller contracts, renderer and dependencies
+were preserved. The adapter files remain untracked; earlier uncommitted work and
+checkpoint `35b64d3` are intact. No new commit was created.
+
+### Previous milestone: local session endpoint
+
+Finished the server endpoint integration and validation only. Added its tests to
+`npm test` and bound `npm run dev` to `127.0.0.1`. Real HTTP checks exposed a
+Next.js normalization mismatch: the internal Request URL uses `localhost` even
+when the browser Host is `127.0.0.1`. The guard now accepts loopback aliases on
+the same port while requiring Origin to match the actual Host exactly. A
+regression test covers this case, wrong ports/origins, and nonlocal URLs.
+
+Files edited in this resumed milestone: `package.json`,
+`lib/voice/openai-session.ts`, `lib/voice/openai-session.test.mjs`, and this report.
+Earlier changes were preserved. Temporary request-metadata diagnostics were
+removed. No adapter/UI work, renderer edits, dependency changes or new commits
+were added during this milestone.
+
+### Complete versus partial
+
+- **Complete:** provider-neutral controller, UI, typed fallback, deterministic
+  `/system` fixture, and prior browser checks, checkpointed at
+  `35b64d36fad3735ed525ada42ebcfa1f5cbdfff1`.
+- **Complete, uncommitted:** provider-managed transcript contract in
+  `voice-types.ts` / `voice-controller.ts` and its tests. Generated text retains
+  an explicit alignment marker, interruption marks it without inventing a heard
+  prefix, and automatic speech/manual/text interruption reasons stay distinct.
+- **Complete, uncommitted:** `.env.example`, `app/api/voice/session/route.ts`,
+  `lib/voice/openai-session.ts` and its tests. The route keeps the key on the
+  server, denies production/nonlocal/cross-origin requests, caps request/response
+  SDP, propagates aborts, times out, and returns sanitized errors without logging
+  credentials or upstream bodies. Successful provider exchange is mocked only.
+- **Implemented and validated with fakes, untracked:**
+  `components/voice/openai-realtime-transport.ts` and its `.test.mjs` file. The
+  adapter passes 45 focused tests. Real browser media, live transport behavior
+  and audible output remain unverified.
+- **Not yet done:** product factory wiring, live/remote-processing disclosure,
+  generated-transcript UI labeling, OpenAI adapter browser mocks, and real
+  microphone/speaker tests. `/` still uses the unavailable-provider path.
+
+The source tree is intentionally unfinished beyond this bounded milestone.
+There are no known failures in the covered server/controller/adapter tests.
+Adapter event ordering, interruption and cleanup are verified only against
+injected fakes. Browser autoplay, acoustic echo, provider timing and real audio
+remain unverified. Do not describe them as working live behavior.
 
 - Baseline: `49eb148e1595be8edf809f001af3b5dfde08bb00`.
 - Existing annotated checkpoint: `v0.2.0-pre-conversation` (reused).
@@ -30,8 +125,8 @@ npm run dev
 
 At `/`, Start conversation currently reports that voice is unavailable and keeps
 the microphone off. Typed input retains the disclosed local simulation.
-There is no hidden browser recognition, speech-synthesis fallback, live endpoint
-or canned voice response presented as a model.
+The local server session endpoint now exists, but the product does not call it.
+There is no browser-recognition or speech-synthesis fallback presented as a model.
 
 At `/system`, the **Conversation timing** fixture injects deterministic events:
 
@@ -58,12 +153,15 @@ disconnect. Every session gets a fresh adapter and AbortSignal. Session,
 utterance and response identities reject stale work; event IDs and semantic
 identities reject duplicates. There is one provider-authoritative speech-end
 event and no client silence timer. Generation completion and playback drain are
-independent. Interrupted response events cannot restart output or commit unheard
-text. Cancellation and history reconciliation failures end the session.
+independent. Cancelled response events are rejected. Provider-managed generated transcripts
+may include unplayed words and are explicitly distinguished from verified heard
+text; they are never sent back as reconstructed provider history. Cancellation and history reconciliation failures end the session.
 
 Normalized adapters announce speech-start before transcripts and speech-end
 before response-start. Each utterance gets at most one response. Progress carries
-cumulative heard text and monotonic played-audio milliseconds. Unknown transcript
+cumulative heard text and monotonic played-audio milliseconds only for adapters
+with verified alignment (the fake fixture). Provider-managed history omits those
+fields and displays generated text marked interrupted when cut off. Unknown transcript
 identities cannot seize a later turn; delayed final user text retains turn order.
 
 Adapters must mute/clear audible and queued output synchronously inside
@@ -105,30 +203,119 @@ fabricated. A live adapter may later provide separately measured, clamped and
 smoothed input/output values outside React's render loop. This slice does not
 implement a volume threshold as speech detection.
 
-## Provider setup still needed
+## Exact next action and setup
 
-John must select the realtime conversational provider. Then verify that
-provider's current official documentation and record the exact model, session
-establishment, short-lived browser credentials, supported streaming transport,
-audio format, VAD, interruption/cancellation and history reconciliation here
-before implementing the adapter. Prefer the documented browser WebRTC path when
-appropriate. No model ID or event names have been guessed.
+**Next bounded milestone: UI integration with non-paid browser checks.**
 
-After selection, create the provider's documented **server-only** key in local
-`.env.local` and supply a secret-free `.env.example` with that exact variable
-name. `.env.local` is already ignored by Git. Do not paste a key into chat or
-use a `NEXT_PUBLIC_` credential. No credential variable is invented in this
-provider-neutral branch. The server session route still needs an access boundary
-before any public deployment, and the UI needs the actual provider's remote
-audio-processing disclosure before live mode is enabled.
+1. Pass `createOpenAIRealtimeTransport` to the existing `useSignalController` in
+   `app/page.tsx`; keep the `/system` fixture on its fake factory and preserve the
+   existing typed simulation when voice is inactive/unavailable.
+2. Update `VoiceControls` with a clear OpenAI live-mode and remote-audio-processing
+   disclosure visible before Start, plus usable unavailable/denied/error states.
+   Update `VoiceTranscript` to label `alignment: "generated"`, particularly when
+   interrupted; never imply the displayed text is an exact heard-word prefix.
+3. Extend the existing browser smoke checks with injected media/peer and session
+   responses. Block external/paid requests even if a key happens to exist locally.
+   Exercise Start/End, actual button and Escape handlers, speech interruption,
+   typed fallback, hidden-tab/route cleanup, reduced motion and narrow layout.
+4. Update README/build-plan status and record these browser results separately
+   from live audio validation. Do not change the endpoint or redesign the shell.
 
-Live-call testing requires explicit paid-call authorization. Hardware validation
-must check supported echo cancellation/noise suppression, native provider VAD,
-headphones and speakers separately, permission denial, late permission grants,
-barge-in, unheard-history reconciliation, and the browser microphone indicator
-turning off. Label any degraded manual-interruption mode honestly.
+**Nothing is needed from John for mocked UI integration.** Before
+later live testing, copy `.env.example` to `.env.local` only if `.env.local` does
+not already exist, and set its single server-only entry locally:
+
+```dotenv
+OPENAI_API_KEY=your_project_api_key_here
+```
+
+Use an OpenAI API project with Realtime and input-transcription model access and
+API billing/credits enabled. Never paste the key into chat, commit `.env.local`,
+or use a `NEXT_PUBLIC_` credential. Do not create a paid session merely to check
+configuration. Explicit authorization is still required for paid live testing.
+The test servers in this milestone were launched with `OPENAI_API_KEY=` so no
+configured key could be used.
+
+The previous run verified these official references; this resume did not repeat
+provider research:
+
+- [WebRTC unified session flow](https://developers.openai.com/api/docs/guides/voice-webrtc):
+  server exchanges SDP via `POST /v1/realtime/calls`; browser never receives the
+  long-lived key. Saved config: `gpt-realtime-2.1`, voice `marin`, English,
+  audio output, 512 output tokens and `gpt-4o-mini-transcribe` input transcription.
+- [Realtime conversations](https://developers.openai.com/api/docs/guides/realtime-conversations):
+  provider-managed WebRTC history truncation for speech interruption; manual
+  cancellation also clears output audio. Exact played-word alignment is not assumed.
+- [Client events](https://developers.openai.com/api/reference/resources/realtime/client-events):
+  `server_vad` uses `create_response: false`, `interrupt_response: true`. The saved
+  adapter requests one reply per provider commit with utterance metadata, without
+  a competing client silence timer.
+- [Model access](https://developers.openai.com/api/docs/models/gpt-realtime-2.1),
+  [API billing](https://platform.openai.com/account/billing/overview), and
+  [project limits](https://platform.openai.com/settings/organization/limits).
+  Account-specific access/billing has not been checked.
+
+The session endpoint remains development-only. `npm run dev` binds loopback;
+do not override it to expose the development server or put it behind a public
+tunnel. A suitable authenticated access boundary is required before a future
+public deployment; no deployment is authorized here.
 
 ## Verification
+
+### September 13 adapter milestone — checks actually run
+
+- Focused development command:
+  `node --experimental-default-type=module --test --experimental-strip-types components/voice/openai-realtime-transport.test.mjs`.
+  Initial tests reproduced the defects listed above; after fixes, **45 passed,
+  0 failed**. Fetch and all media resources are injected fakes, including startup,
+  cancellation, late permission and provider acknowledgement scenarios.
+- Final regression `npm test`: **134 passed, 0 failed** (45 adapter + 89 existing
+  signal/controller/expression/endpoint tests), run once after adapter fixes.
+- `npm run lint`: passed.
+- `npx tsc --noEmit --ignoreDeprecations 6.0`: passed.
+- `npm run build`: passed, with existing routes and the unchanged session endpoint.
+- `git diff --check`: passed.
+- `OPENAI_API_KEY= npm run dev -- --port 3101`: started on loopback; HTTP GET
+  `/` and `/system` both returned 200. No session endpoint request was made.
+  The test server was stopped after verification.
+
+No known failures remain in these simulated adapter cases. This milestone did
+not run browser automation, operate the actual button/Escape UI, acquire real
+microphone audio, receive real WebRTC audio, validate acoustic echo suppression,
+or measure cancellation/reply latency. Those limits remain even though all tests
+pass. UI integration is still incomplete by design; there are no half-applied
+UI edits. Existing work and checkpoint `35b64d3` were preserved, without commits,
+credentials, paid calls, pushes, merges or deployments.
+
+### September 13 resumed milestone — checks actually run
+
+- `npm test`: **89 passed, 0 failed** (36 signal, 31 controller, 2 voice
+  expression, 20 server endpoint tests). Provider fetches are injected mocks.
+- `npm run lint`: passed.
+- `npx tsc --noEmit --ignoreDeprecations 6.0`: passed; the existing TypeScript 6
+  `baseUrl` deprecation workaround remains necessary and tsconfig is unchanged.
+- `npm run build`: passed with `/api/voice/session` registered as a dynamic route.
+- `git diff --check`: passed.
+- `OPENAI_API_KEY= npm run dev -- --port 3101`: ran on `127.0.0.1`.
+  The first launch conflicted with the prior task's dev server; its PID and
+  project directory were verified before replacing it. The first endpoint HTTP
+  check failed 403 because of Next's loopback URL normalization; fixed and covered
+  by the new regression test. Subsequent checks passed.
+- `OPENAI_API_KEY= node node_modules/next/dist/bin/next start --hostname 127.0.0.1 --port 3102`:
+  ran the final production build locally.
+- `node /tmp/signal-session-http-check.mjs`: passed seven local HTTP assertions:
+  dev availability GET 200/not-configured, dev POST 503/not-configured,
+  cross-origin POST 403, production GET/POST 403, and `/` plus `/system` 200.
+  Both servers used an explicitly empty key. The temporary script is not a
+  repository test dependency. Test servers were stopped after verification.
+
+No browser automation or microphone test was run in this resumed milestone.
+Prior Chrome results below apply to the neutral UI/fixture only. No key was
+printed, no API session was created, and no paid validation was attempted.
+The README/build-plan voice status still describes the earlier neutral slice;
+this report is the current handoff until the later product-wiring milestone.
+
+### Earlier provider-neutral milestone
 
 ```sh
 npm run lint
@@ -177,5 +364,6 @@ delay; this is not a measured result or device guarantee.
   verification and expanded existing test command.
 - README and build plan: current capability, setup and provider boundary.
 
-Next task: select and implement one documented provider adapter, then validate
-real interruptible conversation with authorized calls and actual hardware.
+Next task: wire the validated adapter into the existing product controller and
+add honest live/transcript disclosures, using blocked-network browser mocks.
+Authorized hardware testing follows in a separate step.
