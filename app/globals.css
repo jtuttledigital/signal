@@ -5,7 +5,6 @@
   --muted: #89929d;
   --muted-quiet: #626b76;
   --border: rgba(255, 255, 255, 0.1);
-  --signal: #72e6ff;
   color-scheme: dark;
 }
 
@@ -122,7 +121,7 @@ textarea {
   height: 0.3rem;
   border-radius: 50%;
   background: var(--signal);
-  box-shadow: 0 0 0 0.2rem rgba(114, 230, 255, 0.08);
+  box-shadow: 0 0 0 0.2rem rgba(var(--signal-rgb), 0.08);
 }
 
 .response-region {
@@ -180,7 +179,7 @@ textarea {
 }
 
 .prompt-composer:focus-within {
-  border-color: rgba(114, 230, 255, 0.42);
+  border-color: rgba(var(--signal-rgb), 0.42);
   background: var(--surface);
 }
 
@@ -245,6 +244,57 @@ textarea {
   align-items: center;
   flex-wrap: wrap;
   gap: 0.45rem 1rem;
+}
+
+.signal-color-toggle {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 0.15rem;
+  min-width: 0;
+  margin: 0;
+  padding: 0.15rem;
+  border: 1px solid var(--border);
+  border-radius: 0.55rem;
+}
+
+.voice-controls__actions > .signal-color-toggle {
+  margin-left: auto;
+}
+
+.signal-color-toggle label {
+  position: relative;
+  cursor: pointer;
+}
+
+.signal-color-toggle label > span {
+  min-height: 2.5rem;
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid transparent;
+  border-radius: 0.35rem;
+  color: var(--muted);
+  font-size: 0.75rem;
+}
+
+.signal-color-toggle__check {
+  visibility: hidden;
+}
+
+.signal-color-toggle input:checked + span {
+  border-color: rgba(var(--signal-rgb), 0.5);
+  background: rgba(var(--signal-rgb), 0.09);
+  color: var(--foreground);
+}
+
+.signal-color-toggle input:checked + span .signal-color-toggle__check {
+  visibility: visible;
+}
+
+.signal-color-toggle input:focus-visible + span {
+  outline: 2px solid var(--signal);
+  outline-offset: 3px;
 }
 
 .voice-controls button,
@@ -372,6 +422,13 @@ textarea {
   max-width: 42rem;
 }
 
+.system-header__actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 1rem;
+}
+
 .system-eyebrow {
   margin: 0;
   color: var(--signal);
@@ -450,13 +507,13 @@ textarea {
 }
 
 .behavior-selector button:hover {
-  border-color: rgba(114, 230, 255, 0.42);
+  border-color: rgba(var(--signal-rgb), 0.42);
   color: var(--foreground);
 }
 
 .behavior-selector button[aria-pressed="true"] {
-  border-color: rgba(114, 230, 255, 0.5);
-  background: rgba(114, 230, 255, 0.09);
+  border-color: rgba(var(--signal-rgb), 0.5);
+  background: rgba(var(--signal-rgb), 0.09);
   color: var(--signal);
 }
 

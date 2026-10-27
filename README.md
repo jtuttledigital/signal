@@ -57,6 +57,9 @@ parameter playground for `/system` is deferred to a later phase.
 - `signal-attractors` provides pure orbital, figure-eight, and fold samplers;
   `SignalEngine` owns their runtime interpolation and rendering.
 - `SignalCanvas` owns Canvas sizing, browser events, reduced motion, and cleanup.
+- `SignalAppearance` remembers the Teal/Red visual preference locally and shares
+  centralized palettes with CSS and Canvas. Color changes leave engine motion
+  and voice sessions running; blocked storage falls back to memory for the visit.
 - `signal-events` defines the renderer-independent runtime event contract,
   optional workflow extensions, semantic envelope, and pure transition rules.
 - `signal-expression` maps accepted runtime events into eight deterministic,

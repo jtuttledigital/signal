@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 
 import { SignalEngine } from "@/components/signal/signal-engine";
+import { useSignalPalette } from "@/components/signal/SignalAppearance";
 import { SIGNAL_PRESETS } from "@/components/signal/signal-presets";
 import type { SignalRenderIntent } from "@/components/signal/signal-render-intent";
 import type {
@@ -28,6 +29,7 @@ export function SignalCanvas({
   renderIntent = null,
   settled = false,
 }: SignalCanvasProps) {
+  const palette = useSignalPalette();
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<SignalEngine | null>(null);
   const initialBehaviorRef = useRef(behavior);
@@ -98,6 +100,10 @@ export function SignalCanvas({
       engineRef.current = null;
     };
   }, []);
+
+  useEffect(() => {
+    engineRef.current?.setPalette(palette);
+  }, [palette]);
 
   useEffect(() => {
     engineRef.current?.setBehavior(behavior, settled);

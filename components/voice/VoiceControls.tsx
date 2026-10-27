@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { VoiceSnapshot } from "./voice-types";
 
 const TURN_LABELS = {
@@ -29,13 +30,14 @@ export function getVoiceStatus(voice: VoiceSnapshot): string {
 }
 
 interface VoiceControlsProps {
+  children?: ReactNode;
   voice: VoiceSnapshot;
   onStart: () => void;
   onEnd: () => void;
   onInterrupt: () => void;
 }
 
-export function VoiceControls({ voice, onStart, onEnd, onInterrupt }: VoiceControlsProps) {
+export function VoiceControls({ children, voice, onStart, onEnd, onInterrupt }: VoiceControlsProps) {
   const active = voice.session === "connecting" || voice.session === "connected" || voice.session === "stopping";
   return (
     <section className="voice-controls" aria-label="Voice conversation">
@@ -55,6 +57,7 @@ export function VoiceControls({ voice, onStart, onEnd, onInterrupt }: VoiceContr
         <p role="status">
           {getVoiceStatus(voice)} · microphone {voice.microphone === "requesting" ? "permission pending" : voice.microphone}
         </p>
+        {children}
       </div>
       {voice.error && <p className="voice-controls__notice" role="alert">{ERRORS[voice.error]}</p>}
     </section>

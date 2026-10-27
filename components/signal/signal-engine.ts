@@ -5,6 +5,10 @@ import {
   sampleAttractorY,
 } from "@/components/signal/signal-attractors";
 import { SIGNAL_PRESETS } from "@/components/signal/signal-presets";
+import {
+  SIGNAL_PALETTES,
+  type SignalPalette,
+} from "@/components/signal/signal-palettes";
 import type { SignalRenderIntent } from "@/components/signal/signal-render-intent";
 import {
   EMPTY_SECONDARY_PATH_STATE,
@@ -47,7 +51,6 @@ const OSCILLATOR_KEYS = [
 
 const MAX_DPR = 2;
 const BACKGROUND = "7, 9, 12";
-const SIGNAL_RGB = "114, 230, 255";
 const TAU = Math.PI * 2;
 const SETTLED_LISTENING_PARAMETERS: SignalParameters = {
   ...SIGNAL_PRESETS.listening.parameters,
@@ -114,6 +117,7 @@ function clamp(value: number, min: number, max: number): number {
 export class SignalEngine {
   private readonly canvas: HTMLCanvasElement;
   private readonly context: CanvasRenderingContext2D;
+  private palette: SignalPalette = SIGNAL_PALETTES.teal;
   private current: MutableParameters;
   private target: SignalParameters;
   private currentOscillator: MutableOscillatorParameters;
@@ -163,6 +167,10 @@ export class SignalEngine {
     this.currentAttractorStrength = preset.attractor.strength;
     this.currentAttractorStability = preset.attractor.stability;
     this.currentAttractorPhase = preset.attractor.phase;
+  }
+
+  setPalette(palette: SignalPalette): void {
+    this.palette = palette;
   }
 
   setBehavior(behavior: SignalBehavior, settled = false): void {
@@ -462,7 +470,7 @@ export class SignalEngine {
         }
       }
 
-      context.strokeStyle = `rgba(${SIGNAL_RGB}, ${alpha})`;
+      context.strokeStyle = `rgba(${this.palette.rgb}, ${alpha})`;
       context.lineWidth = 0.7 + contour * 0.48 + current.depth * 0.8;
       context.stroke();
     }
@@ -673,7 +681,7 @@ export class SignalEngine {
       }
     }
 
-    context.strokeStyle = `rgba(${SIGNAL_RGB}, ${alpha})`;
+    context.strokeStyle = `rgba(${this.palette.rgb}, ${alpha})`;
     context.lineWidth = (0.55 + current.thickness * 1.7) * widthScale;
     context.stroke();
   }

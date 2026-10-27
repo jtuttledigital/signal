@@ -4,6 +4,7 @@ import Link from "next/link";
 import type { FormEvent, KeyboardEvent } from "react";
 
 import { SignalCanvas } from "@/components/signal/SignalCanvas";
+import { SignalColorToggle } from "@/components/signal/SignalAppearance";
 import type { SignalBehavior } from "@/components/signal/signal-types";
 import { useSignalController } from "@/hooks/useSignalController";
 import { getVoiceStatus, VoiceControls, VoiceTranscript } from "@/components/voice/VoiceControls";
@@ -88,7 +89,9 @@ export default function ProductPage() {
         onStart={startConversation}
         onEnd={endConversation}
         onInterrupt={interruptConversation}
-      />
+      >
+        <SignalColorToggle />
+      </VoiceControls>
 
       <section
         className="response-region"

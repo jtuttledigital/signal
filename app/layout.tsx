@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
+import { SignalAppearance } from "@/components/signal/SignalAppearance";
 
 import "./globals.css";
 
@@ -16,7 +17,9 @@ interface RootLayoutProps {
 export default function RootLayout({ children }: RootLayoutProps) {
   return (
     <html lang="en">
-      <body>{children}</body>
+      <body>
+        <SignalAppearance>{children}</SignalAppearance>
+      </body>
     </html>
   );
 }

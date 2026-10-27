@@ -5,6 +5,7 @@ import { useState } from "react";
 import { VoiceFixture } from "@/components/voice/VoiceFixture";
 
 import { SignalCanvas } from "@/components/signal/SignalCanvas";
+import { SignalColorToggle } from "@/components/signal/SignalAppearance";
 import {
   SIGNAL_ADAPTIVE_FIXTURE_IDS,
   SIGNAL_ADAPTIVE_FIXTURES,
@@ -217,9 +218,12 @@ export default function SystemPage() {
             parameter playground will follow in a later phase.
           </p>
         </div>
-        <Link className="system-link" href="/">
-          Back to SIGNAL
-        </Link>
+        <div className="system-header__actions">
+          <SignalColorToggle />
+          <Link className="system-link" href="/">
+            Back to SIGNAL
+          </Link>
+        </div>
       </header>
 
       <section className="system-preview" aria-labelledby="system-behavior">
