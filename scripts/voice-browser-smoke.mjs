@@ -116,6 +116,83 @@ async function waitFor(expression, description, timeout) {
   return eventually(() => evaluate(`Boolean(${expression})`), description, timeout);
 }
 
+async function activateTestPage() {
+  // Headless Chrome can background its page on macOS. Signal intentionally
+  // stops its engine when hidden, so paint checks need an active test page.
+  await connection.send("Page.bringToFront");
+  await connection.send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  await waitFor("document.visibilityState === 'visible' && !document.hidden && document.hasFocus()",
+    "test page is visible and focused");
+}
+
+function matchesCanvasRgb(color, expected) {
+  if (typeof color !== "string") return false;
+  const value = color.trim().toLowerCase();
+  let channels;
+  if (/^#(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/.test(value)) {
+    const hex = value.length <= 5
+      ? Array.from(value.slice(1), digit => digit + digit).join("")
+      : value.slice(1);
+    channels = [0, 2, 4].map(offset => parseInt(hex.slice(offset, offset + 2), 16));
+  } else {
+    const rgb = /^rgba?\(([^)]+)\)$/.exec(value);
+    if (!rgb) return false;
+    channels = rgb[1].trim().split(/[\s,/]+/).slice(0, 3).map(Number);
+  }
+  return channels.length === 3 && channels.every((channel, index) => channel === expected[index]);
+}
+
+async function waitForCanvasPalette(rgb, name, afterStrokes) {
+  try {
+    await activateTestPage();
+    await waitFor(`(() => {
+      const paint = window.__signalSmoke.canvasSnapshot();
+      return paint.strokes > ${afterStrokes} &&
+        (${matchesCanvasRgb.toString()})(paint.colors.at(-1), ${JSON.stringify(rgb)});
+    })()`, `active Canvas draws exact ${name} palette`);
+  } catch (error) {
+    const detail = await evaluate(`({
+      url: location.href,
+      visibility: document.visibilityState,
+      hidden: document.hidden,
+      focused: document.hasFocus(),
+      afterStrokes: ${afterStrokes},
+      selectedAccent: document.querySelector('[data-signal-accent]')?.dataset.signalAccent,
+      swatches: Array.from(document.querySelectorAll('[data-swatch]'), button => ({
+        name: button.getAttribute('aria-label'), pressed: button.getAttribute('aria-pressed'),
+      })),
+      paint: window.__signalSmoke.canvasSnapshot(),
+    })`);
+    throw new Error(`${error.message}\nCanvas diagnostic: ${JSON.stringify(detail)}`, { cause: error });
+  }
+}
+
+async function canvasVisibilityCheck() {
+  let paused;
+  try {
+    await evaluate(`Object.defineProperty(document, 'hidden', { configurable: true, get: () => true });
+      Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+      document.dispatchEvent(new Event('visibilitychange'))`);
+    paused = await evaluate("window.__signalSmoke.canvasSnapshot()");
+    await evaluate("document.querySelector('[aria-label=\"Red signal\"]').click()");
+    await waitFor("document.querySelector('[aria-label=\"Red signal\"]').getAttribute('aria-pressed') === 'true'",
+      "red preference changes while the Canvas is paused");
+    await delay(250);
+    assert.deepEqual(await evaluate("window.__signalSmoke.canvasSnapshot()"), paused,
+      "A hidden page stops painting even when its selected palette changes");
+  } finally {
+    await evaluate(`delete document.hidden; delete document.visibilityState;
+      document.dispatchEvent(new Event('visibilitychange'))`);
+  }
+  await waitForCanvasPalette([242, 3, 6], "red after visibility resumes", paused.strokes);
+  const resumed = await evaluate("window.__signalSmoke.canvasSnapshot()");
+  assert.equal(resumed.sameCanvas, true, "Visibility changes preserve the Canvas node");
+  assert.equal(resumed.contextReads, paused.contextReads, "Resuming does not reconstruct the engine");
+  await evaluate("document.querySelector('[aria-label=\"Teal signal\"]').click()");
+  await waitForCanvasPalette([14, 225, 251], "teal after visibility resumes", resumed.strokes);
+  checks.push("Simulated hidden-page visibility pauses Canvas paint; resuming paints the selected palette without rebuilding the engine");
+}
+
 async function clickButton(label, scope = "document") {
   await waitFor(`Array.from(${scope}.querySelectorAll('button')).some(button =>
     button.textContent.trim() === ${JSON.stringify(label)} && !button.disabled)`,
@@ -133,6 +210,14 @@ async function pressEnter(shift = false) {
     type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13,
     modifiers: shift ? 8 : 0,
   });
+}
+
+async function pressKey(key, code, keyCode) {
+  for (const type of ["keyDown", "keyUp"]) {
+    await connection.send("Input.dispatchKeyEvent", {
+      type, key, code, windowsVirtualKeyCode: keyCode, nativeVirtualKeyCode: keyCode,
+    });
+  }
 }
 
 async function layoutCheck() {
@@ -158,6 +243,96 @@ async function layoutCheck() {
   return layout;
 }
 
+async function productDemoCheck() {
+  const output = () => evaluate("document.querySelector('.response-region output').textContent");
+  const status = (text) => waitFor(
+    `document.querySelector('.response-region [role=status]').textContent.startsWith(${JSON.stringify(text)})`,
+    text,
+  );
+  const startInterruption = async () => {
+    await clickButton("Try interruption ↗");
+    await status("Responding.");
+    await waitFor("document.querySelector('.response-region output').textContent.length > 24", "partial scripted response");
+  };
+  assert.match(await evaluate("document.querySelector('.response-region__heading').textContent"), /Scripted demo.*no AI or microphone/);
+  const requestsBefore = sessionRequests.length;
+  const capturesBefore = (await evaluate("window.__voiceSmoke.snapshot()")).microphoneRequests;
+  await startInterruption();
+
+  await evaluate("window.__signalSmoke.pinCanvas(); document.querySelector('[aria-label=\"Teal signal\"]').focus()");
+  const isolated = await evaluate(`(() => {
+    const before = window.__signalSmoke.canvasSnapshot();
+    const unrelated = document.createElement('canvas').getContext('2d');
+    unrelated.strokeStyle = '#ff00ff';
+    for (let i = 0; i < 24; i++) unrelated.stroke();
+    return { before, after: window.__signalSmoke.canvasSnapshot() };
+  })()`);
+  assert.deepEqual(isolated.after, isolated.before, "Other Canvas contexts cannot contaminate Signal's paint measurements");
+  const before = await evaluate("window.__signalSmoke.canvasSnapshot()");
+  await pressKey("Tab", "Tab", 9);
+  assert.equal(await evaluate("document.activeElement.getAttribute('aria-label')"), "Red signal", "Both swatches are keyboard reachable");
+  await pressEnter();
+  await waitFor("document.querySelector('[aria-label=\"Red signal\"]').getAttribute('aria-pressed') === 'true'", "Red swatch pressed");
+  assert.equal(await evaluate("document.querySelector('[aria-label=\"Teal signal\"]').getAttribute('aria-pressed')"), "false");
+  await waitForCanvasPalette([242, 3, 6], "red", before.strokes);
+  const after = await evaluate("window.__signalSmoke.canvasSnapshot()");
+  assert.equal(after.sameCanvas, true, "Switching color preserves the Canvas node");
+  assert.equal(after.contextReads, before.contextReads, "Switching color does not reconstruct the Canvas engine");
+  assert.ok(after.strokes > before.strokes, "Canvas continues drawing during color change");
+  assert.equal(await evaluate("document.querySelector('#active-behavior').textContent"), "Responding", "Swatch interaction preserves the active response");
+  const beforeTeal = await evaluate("window.__signalSmoke.canvasSnapshot()");
+  await evaluate("document.querySelector('[aria-label=\"Teal signal\"]').focus()");
+  await pressKey(" ", "Space", 32);
+  await waitFor("document.querySelector('[aria-label=\"Teal signal\"]').getAttribute('aria-pressed') === 'true'", "Space activates Teal swatch");
+  await waitForCanvasPalette([14, 225, 251], "teal", beforeTeal.strokes);
+  const afterTeal = await evaluate("window.__signalSmoke.canvasSnapshot()");
+  assert.equal(afterTeal.sameCanvas, true, "Teal activation preserves the Canvas node");
+  assert.equal(afterTeal.contextReads, before.contextReads, "Teal activation does not reconstruct the Canvas engine");
+  checks.push("Palette checks isolate Signal's Canvas, require a fresh paint, and compare exact RGB across color serializations");
+  checks.push("Teal/red swatches support Tab, Enter, Space and aria-pressed; exact palette reaches active Canvas without engine recreation or response reset");
+
+  await clickButton("Interrupt ↙");
+  await status("Interrupted.");
+  const interrupted = await output();
+  assert.ok(interrupted.length > 24, "Interruption retains visible partial output");
+  await delay(700);
+  assert.equal(await output(), interrupted, "Cancelled stream cannot append stale chunks");
+  await evaluate("document.querySelector('#signal-prompt').focus()");
+  await connection.send("Input.insertText", { text: "A fresh question" });
+  assert.equal(await output(), interrupted, "Focusing and typing preserve the interrupted reply until the next submission");
+  await pressEnter();
+  await status("Scripted response complete.");
+  assert.match(await output(), /without implying that a model is running\.$/);
+
+  await startInterruption();
+  await evaluate("document.querySelector('#signal-prompt').focus()");
+  await connection.send("Input.insertText", { text: "Keep it brief." });
+  await status("Interrupted.");
+  const typedInterruption = await output();
+  await delay(350);
+  assert.equal(await output(), typedInterruption, "Typing interrupts without deleting the partial reply");
+  await startInterruption();
+  await pressKey("Escape", "Escape", 27);
+  await status("Interrupted.");
+  const escaped = await output();
+  await delay(350);
+  assert.equal(await output(), escaped, "Escape preserves partial output and stops further chunks");
+  checks.push("Button, typing and Escape interrupt scripted streaming; partial replies persist and cancelled chunks cannot resume");
+
+  await clickButton("Try recovery ↗");
+  await status("Response interrupted. Your request is ready to retry.");
+  assert.match(await evaluate("document.querySelector('.response-error').textContent"), /connection failure is part of the demo/);
+  const originalRequest = await evaluate("document.querySelector('.last-prompt').textContent");
+  await clickButton("Retry request ↗");
+  await status("Scripted response complete.");
+  assert.equal(await evaluate("document.querySelector('.last-prompt').textContent"), originalRequest, "Retry preserves the original request");
+  assert.match(await output(), /The connection is back\.[\s\S]*This recovery was scripted for the demo\./);
+  assert.equal(await evaluate("document.querySelector('.response-error')"), null, "Successful retry clears the recoverable error");
+  assert.equal(sessionRequests.length, requestsBefore, "Scripted scenarios make no session requests");
+  assert.equal((await evaluate("window.__voiceSmoke.snapshot()")).microphoneRequests, capturesBefore, "Scripted scenarios never acquire a microphone");
+  checks.push("Scripted recovery discloses its failure, retries the original request and completes without microphone or provider calls");
+}
+
 async function fixtureCheck() {
   const fixture = "document.querySelector('#voice-fixture')";
   const click = (label) => clickButton(label, fixture);
@@ -166,6 +341,12 @@ async function fixtureCheck() {
     `fixture ${name} becomes ${value}`,
   );
   const transcript = () => evaluate(`Array.from(${fixture}.querySelectorAll('li p'), node => node.textContent)`);
+  const disabled = async (label) => {
+    assert.equal(await evaluate(`Array.from(${fixture}.querySelectorAll('button')).find(button =>
+      button.textContent.trim() === ${JSON.stringify(label)}).disabled`), true, `${label} must be disabled outside its valid step`);
+  };
+  const motion = (label) => waitFor(`${fixture}.querySelector('canvas').getAttribute('aria-label').startsWith(${JSON.stringify(`${label} signal:`)})`, `fixture renders ${label}`);
+  const guidance = (text) => waitFor(`${fixture}.querySelector('#voice-fixture-guidance').textContent.includes(${JSON.stringify(text)})`, text);
   const prepareReply = async () => {
     await click("User speaks");
     await state("voiceTurn", "user-speaking");
@@ -174,29 +355,48 @@ async function fixtureCheck() {
     await click("Queue reply");
   };
   await waitFor(fixture, "voice fixture");
+  for (const label of ["User speaks", "User pauses", "Queue reply", "Begin playback", "Finish generation", "Drain playback"]) await disabled(label);
   await click("Start fixture");
   await state("voiceSession", "connected");
   await state("voiceTurn", "listening");
+  for (const label of ["User pauses", "Queue reply", "Begin playback", "Finish generation", "Drain playback"]) await disabled(label);
   await click("User speaks");
   await state("voiceTurn", "user-speaking");
+  await motion("Listening");
   assert.deepEqual(await transcript(), [], "Interim speech must not commit a final message");
   await click("User pauses");
   await state("voiceTurn", "awaiting-reply");
-  await click("User pauses");
-  assert.equal((await transcript()).length, 1, "Duplicate final input creates one user turn");
+  await motion("Attention");
+  await disabled("User pauses");
+  await disabled("Begin playback");
+  await disabled("Finish generation");
+  await disabled("Drain playback");
+  assert.equal((await transcript()).length, 1, "One completed input creates one user turn");
   await click("Queue reply");
+  await disabled("Queue reply");
+  await disabled("Drain playback");
+  await guidance("Reply queued");
+  await motion("Attention");
   assert.equal((await transcript()).length, 1, "Generated but unheard text stays out of shared transcript");
   await click("Begin playback");
   await state("voiceTurn", "assistant-speaking");
+  await motion("Responding");
+  await disabled("Begin playback");
   await click("Finish generation");
   await state("voiceTurn", "assistant-speaking");
+  await motion("Responding");
+  await disabled("Finish generation");
+  await guidance("Generation finished; playback is still active");
   await click("Interrupt");
   await state("voiceTurn", "interrupted");
   const interrupted = await transcript();
   assert.match(interrupted.at(-1), /^SIGNAL is a continuous · interrupted$/);
-  await click("Begin playback");
-  await click("Finish generation");
-  await click("Drain playback");
+  for (const label of ["Queue reply", "Begin playback", "Finish generation", "Drain playback"]) {
+    await disabled(label);
+    // Native clicks on unavailable fixture actions must not dispatch stale work.
+    await evaluate(`Array.from(${fixture}.querySelectorAll('button')).find(button =>
+      button.textContent.trim() === ${JSON.stringify(label)}).click()`);
+  }
   assert.deepEqual(await transcript(), interrupted, "Cancelled audio and completion cannot restore unheard output");
   await state("voiceTurn", "listening");
 
@@ -207,9 +407,36 @@ async function fixtureCheck() {
   await state("voiceTurn", "assistant-speaking");
   await click("Drain playback");
   await state("voiceTurn", "settling");
+  await motion("Completion");
   await state("voiceTurn", "listening");
   assert.equal((await transcript()).length, 4, "One later utterance produces exactly one final reply");
-  checks.push("Fixture distinguishes generation from playback, deduplicates input, and rejects cancelled output");
+  for (const label of ["Queue reply", "Begin playback", "Finish generation", "Drain playback"]) await disabled(label);
+  checks.push("Fixture gates invalid or repeated actions, explains unchanged motion, and renders playback/completion transitions");
+
+  // Generation and playback are independent: completion must work in both orders.
+  await prepareReply();
+  await click("Begin playback");
+  await click("Drain playback");
+  await state("voiceTurn", "awaiting-reply");
+  await guidance("Playback drained");
+  await disabled("Drain playback");
+  await click("Finish generation");
+  await state("voiceTurn", "settling");
+  await motion("Completion");
+  await state("voiceTurn", "listening");
+
+  await prepareReply();
+  await click("Finish generation");
+  await state("voiceTurn", "awaiting-reply");
+  await guidance("Generation finished before playback");
+  await click("Begin playback");
+  await state("voiceTurn", "assistant-speaking");
+  await motion("Responding");
+  await click("Drain playback");
+  await state("voiceTurn", "settling");
+  await motion("Completion");
+  await state("voiceTurn", "listening");
+  checks.push("Fixture completes when playback drains before generation, or generation finishes before playback starts");
 
   await prepareReply();
   await click("Begin playback");
@@ -368,7 +595,7 @@ async function productVoiceCheck() {
   await clickButton("End conversation");
   await status("Conversation ended");
   await clean();
-  assert.match(await evaluate("document.querySelector('.response-region__heading').textContent"), /Simulated locally/);
+  assert.match(await evaluate("document.querySelector('.response-region__heading').textContent"), /simulated locally/i);
   await evaluate("document.querySelector('#signal-prompt').focus()");
   await connection.send("Input.insertText", { text: "Local again" });
   await pressEnter();
@@ -453,6 +680,7 @@ try {
   });
   await connection.send("Page.enable");
   await connection.send("Runtime.enable");
+  await activateTestPage();
   await connection.send("Fetch.enable", { patterns: [{ urlPattern: "http*" }] });
   await connection.send("Page.addScriptToEvaluateOnNewDocument", {
     source: `(${installVoiceBrowserFakes.toString()})()`,
@@ -460,6 +688,35 @@ try {
   await connection.send("Page.addScriptToEvaluateOnNewDocument", {
     source: `(() => {
       const tracked = new Map();
+      const paints = new WeakMap();
+      const paintFor = canvas => {
+        if (!canvas) return { contextReads: 0, strokes: 0, colors: [], fillStyle: null };
+        let paint = paints.get(canvas);
+        if (!paint) {
+          paint = { contextReads: 0, strokes: 0, colors: [], fillStyle: null };
+          paints.set(canvas, paint);
+        }
+        return paint;
+      };
+      let pinnedCanvas;
+      const originalContext = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function(type, ...args) {
+        if (type === '2d') paintFor(this).contextReads++;
+        return originalContext.call(this, type, ...args);
+      };
+      const originalStroke = CanvasRenderingContext2D.prototype.stroke;
+      CanvasRenderingContext2D.prototype.stroke = function(...args) {
+        const paint = paintFor(this.canvas);
+        paint.strokes++;
+        paint.colors.push(this.strokeStyle);
+        if (paint.colors.length > 12) paint.colors.shift();
+        return originalStroke.apply(this, args);
+      };
+      const originalFillRect = CanvasRenderingContext2D.prototype.fillRect;
+      CanvasRenderingContext2D.prototype.fillRect = function(...args) {
+        paintFor(this.canvas).fillStyle = this.fillStyle;
+        return originalFillRect.apply(this, args);
+      };
       const originalAdd = EventTarget.prototype.addEventListener;
       const originalRemove = EventTarget.prototype.removeEventListener;
       const track = (target, type) => (target === document &&
@@ -480,6 +737,11 @@ try {
         return originalRemove.call(this, type, listener, options);
       };
       window.__signalSmoke = {
+        pinCanvas: () => { pinnedCanvas = document.querySelector('canvas'); },
+        canvasSnapshot: () => ({
+          ...paintFor(document.querySelector('canvas')),
+          sameCanvas: pinnedCanvas === document.querySelector('canvas'),
+        }),
         snapshot: () => ({
           documentListeners: Object.fromEntries(Array.from(tracked.get(document) ?? [],
             ([type, listeners]) => [type, listeners.size])),
@@ -497,6 +759,7 @@ try {
   await waitFor("document.querySelector('.voice-controls') && document.querySelector('#signal-prompt')", "product hydration");
   await waitFor("document.querySelector('canvas').width > 100", "canvas first layout");
   await waitFor("window.__signalSmoke.snapshot().canvasListeners > 0", "canvas hydration");
+  checks.push("Headless test page is visible and focused before UI checks");
   const initialListeners = await evaluate("window.__signalSmoke.snapshot()");
   assert.equal(initialListeners.canvasListeners, 2, "Strict Mode leaves one canvas listener pair");
   assert.equal((await evaluate("window.__voiceSmoke.snapshot()")).microphoneRequests, 0, "No capture before explicit Start");
@@ -520,17 +783,24 @@ try {
   await waitFor("document.querySelector('.response-region output').textContent.includes('without implying that a model is running.')", "typed simulation completion", 15_000);
   checks.push("Typed fallback completes; Enter submits and Shift+Enter adds a newline");
 
-  await connection.send("Emulation.setDeviceMetricsOverride", {
-    width: 375, height: 812, deviceScaleFactor: 3, mobile: false,
-  });
-  await delay(200);
-  const layout = await layoutCheck();
+  await productDemoCheck();
+  await canvasVisibilityCheck();
+
+  for (const [width, height] of [[1440, 1000], [768, 1024], [375, 812]]) {
+    await connection.send("Emulation.setDeviceMetricsOverride", {
+      width, height, deviceScaleFactor: 3, mobile: false,
+    });
+    await delay(200);
+    const layout = await layoutCheck();
+    checks.push(`${width}px product viewport fits; Canvas DPR ${layout.dpr.toFixed(2)}`);
+  }
   await connection.send("Emulation.setEmulatedMedia", {
     features: [{ name: "prefers-reduced-motion", value: "reduce" }],
   });
   await waitFor("matchMedia('(prefers-reduced-motion: reduce)').matches", "reduced-motion preference");
   assert.equal(await evaluate("getComputedStyle(document.querySelector('.prompt-composer')).transitionDuration"), "0s");
-  checks.push(`375px viewport fits; Canvas DPR ${layout.dpr.toFixed(2)}; reduced-motion styles respond`);
+  await waitFor("window.__signalSmoke.canvasSnapshot().fillStyle && !window.__signalSmoke.canvasSnapshot().fillStyle.startsWith('rgba')", "Canvas switches to opaque reduced-motion frames");
+  checks.push("Reduced motion disables composer transitions and Canvas persistence while retaining the interaction");
 
   await productVoiceCheck();
 
@@ -551,10 +821,23 @@ try {
     assert.deepEqual(listeners, initialListeners, "Client-route remount must not accumulate listeners or capture");
   }
   checks.push("System controls work; repeated client-route remounts clean canvas and document listeners");
+  await evaluate("document.querySelector('a[href=\"/about\"]').click()");
+  await waitFor("document.querySelector('.case-page')", "case study route");
+  for (const [width, height] of [[375, 812], [768, 1024], [1440, 1000]]) {
+    await connection.send("Emulation.setDeviceMetricsOverride", {
+      width, height, deviceScaleFactor: 3, mobile: false,
+    });
+    await delay(200);
+    await layoutCheck();
+  }
+  assert.match(await evaluate("document.querySelector('.case-page').innerText"), /scripted replies/i);
+  await evaluate("document.querySelector('a[href=\"/\"]').click()");
+  await waitFor("document.querySelector('#signal-prompt')", "product return from case study");
+  checks.push("About case study loads with scoped claims and fits mobile, tablet and desktop");
   if (screenshotDirectory) {
     await mkdir(screenshotDirectory, { recursive: true });
     await connection.send("Emulation.setEmulatedMedia", { features: [] });
-    for (const [name, width, height] of [["product-narrow", 375, 812], ["product-desktop", 1280, 900]]) {
+    for (const [name, width, height] of [["product-narrow", 375, 812], ["product-tablet", 768, 1024], ["product-desktop", 1440, 1000]]) {
       await connection.send("Emulation.setDeviceMetricsOverride", {
         width, height, deviceScaleFactor: 1, mobile: false,
       });
@@ -565,6 +848,24 @@ try {
       screenshots.push(path);
     }
   }
+  await connection.send("Page.addScriptToEvaluateOnNewDocument", {
+    source: `(() => {
+      const original = HTMLCanvasElement.prototype.getContext;
+      HTMLCanvasElement.prototype.getContext = function(type, ...args) {
+        return type === '2d' ? null : original.call(this, type, ...args);
+      };
+    })()`,
+  });
+  const requestsBeforeFallback = sessionRequests.length;
+  await connection.send("Page.navigate", { url: baseUrl.href });
+  await waitFor("document.querySelector('.canvas-fallback')", "Canvas-unavailable fallback");
+  assert.match(await evaluate("document.querySelector('.canvas-fallback').textContent"), /unavailable/i);
+  await clickButton("Meet Signal ↗");
+  await waitFor("document.querySelector('.response-region [role=status]').textContent.startsWith('Scripted response complete.')", "scripted response works without Canvas");
+  assert.ok((await evaluate("document.querySelector('.response-region output').textContent")).length > 40);
+  assert.equal((await evaluate("window.__voiceSmoke.snapshot()")).microphoneRequests, 0);
+  assert.equal(sessionRequests.length, requestsBeforeFallback);
+  checks.push("Canvas-unavailable fallback remains visible and scripted interaction completes without media or network calls");
   assert.deepEqual(errors, [], "Browser reported errors");
   const version = await connection.send("Browser.getVersion");
   console.log(JSON.stringify({ browser: version.product, baseUrl: baseUrl.origin, checks, screenshots,

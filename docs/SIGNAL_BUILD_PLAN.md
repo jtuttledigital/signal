@@ -22,6 +22,20 @@ Checkpoint `29bd8d2` captures the completed endpoint/contract/adapter work;
 historical scope rather than a prohibition on this explicitly authorized slice.
 See [implementation, checkpoint and verification](SIGNAL_VOICE_IMPLEMENTATION.md).
 
+**Portfolio integration (October 2026):** Review branch
+`integration/signal-portfolio-voice` starts from local voice milestone `fb630f1`
+and appearance checkpoint `52fa0a1`. The older portfolio handoff is adapted to
+that implementation: a compact Teal/Red preference, disclosed scripted streaming
+with interruption and retry, `/about`, metadata and sharing assets, responsive
+presentation, and a Canvas-unavailable text fallback. Color changes preserve
+motion phase and voice-session ownership. Existing voice transport, session
+endpoint, fixtures and tests are retained; no duplicate live text stack is added.
+The public demo needs no microphone permission or paid API configuration. Real
+voice behavior remains unverified. This explicitly authorized integration extends
+the historical route and palette scope below; it does not make color a semantic
+state signal. See [portfolio release](SIGNAL_PORTFOLIO_RELEASE.md) for review and
+verification scope.
+
 ---
 
 ## 1. Product Summary
@@ -620,7 +634,11 @@ Disable pointer influence on touch-only devices unless a stable touch interactio
 
 **Implementation status:** Phase 2 Product Shell complete. The primary route
 contains the product lifecycle only; manual motion-review controls have moved to
-`/system`.
+`/system`. The portfolio integration adds clearly labeled scripted demo prompts,
+partial-output-preserving interruption, and retry with the original request.
+The existing optional voice controls keep their local-development architecture.
+`/about` documents the design rationale and distinguishes implemented voice
+integration from unverified real audio behavior.
 
 ### Layout
 
@@ -855,6 +873,11 @@ Suggested starting tokens:
 Use one primary signal color in v0.1.
 
 Subtle tonal variation is acceptable, but color should not be the main state mechanism.
+
+The authorized portfolio integration adds an appearance preference between teal
+`#0ee1fb` and red `#f20306`. The selected palette applies to every behavior; it does
+not encode a state. The engine and CSS share palette values, and changing the
+preference preserves the continuous path, phase, and active voice session.
 
 ### Typography
 
@@ -1453,8 +1476,13 @@ legible in monochrome.
 
 #### Phase G — Portfolio integration
 
-Package the Product Experience, Engine/Lab explanation, motion recording, and
-case study for deployment.
+The October 2026 integration packages the Product Experience, Engine/Lab
+explanation, `/about` case study, sharing metadata and assets, and scripted
+interruption/recovery for a review deployment. It preserves the separately
+authorized conversational voice implementation. Recording, user research, real
+microphone/audio validation, and production promotion remain separate follow-up
+work. Check actual verification results in the integration report; implementation
+alone is not evidence of deployed or real voice behavior.
 
 Possible later explorations such as a real model integration, audio input,
 WebGL, 3D projection, or an embeddable package remain optional and require

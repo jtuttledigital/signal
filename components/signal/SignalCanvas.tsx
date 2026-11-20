@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { SignalEngine } from "@/components/signal/signal-engine";
 import { useSignalPalette } from "@/components/signal/SignalAppearance";
@@ -33,12 +33,26 @@ export function SignalCanvas({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const engineRef = useRef<SignalEngine | null>(null);
   const initialBehaviorRef = useRef(behavior);
+  const [canvasUnavailable, setCanvasUnavailable] = useState(false);
 
   useEffect(() => {
     const canvas = canvasRef.current;
 
     if (!canvas) {
       return;
+    }
+
+    // Canvas may exist in the DOM while the browser cannot create a 2D context.
+    // Defer the fallback update to keep setup and Strict Mode cleanup symmetric.
+    let context: CanvasRenderingContext2D | null = null;
+    try {
+      context = canvas.getContext("2d", { alpha: false });
+    } catch {
+      // Privacy settings or unavailable graphics resources can reject access.
+    }
+    if (!context) {
+      const fallbackTimer = window.setTimeout(() => setCanvasUnavailable(true), 0);
+      return () => window.clearTimeout(fallbackTimer);
     }
 
     const engine = new SignalEngine(canvas, initialBehaviorRef.current);
@@ -120,6 +134,16 @@ export function SignalCanvas({
   useEffect(() => {
     engineRef.current?.setRenderIntent(renderIntent);
   }, [renderIntent]);
+
+  if (canvasUnavailable) {
+    return (
+      <div className={`${className} canvas-fallback`} role="img" aria-label={`${SIGNAL_PRESETS[behavior].label} signal`}>
+        <span>SIGNAL</span>
+        <span>{SIGNAL_PRESETS[behavior].label}</span>
+        <p>Motion is unavailable in this browser. The conversation controls remain usable.</p>
+      </div>
+    );
+  }
 
   return (
     <canvas

@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useContext, useId, useSyncExternalStore } from "react";
+import { createContext, useContext, useSyncExternalStore } from "react";
 import type { CSSProperties, ReactNode } from "react";
 import { SIGNAL_PALETTES, type SignalAccent } from "./signal-palettes";
 
@@ -73,27 +73,22 @@ export function useSignalPalette() {
 
 export function SignalColorToggle() {
   const selected = useContext(AccentContext);
-  const name = useId();
 
   return (
-    <fieldset className="signal-color-toggle">
-      <legend className="sr-only">Signal color</legend>
+    <div className="signal-color-toggle" role="group" aria-label="Signal color">
       {(["teal", "red"] as const).map((option) => (
-        <label key={option}>
-          <input
-            className="sr-only"
-            type="radio"
-            name={name}
-            value={option}
-            checked={selected === option}
-            onChange={() => selectAccent(option)}
-          />
-          <span>
-            <span className="signal-color-toggle__check" aria-hidden="true">✓</span>
-            {SIGNAL_PALETTES[option].label}
-          </span>
-        </label>
+        <button
+          key={option}
+          type="button"
+          aria-label={`${SIGNAL_PALETTES[option].label} signal`}
+          aria-pressed={selected === option}
+          data-swatch={option}
+          style={{ "--swatch": `rgb(${SIGNAL_PALETTES[option].rgb})` } as CSSProperties}
+          onClick={() => selectAccent(option)}
+        >
+          <span aria-hidden="true" />
+        </button>
       ))}
-    </fieldset>
+    </div>
   );
 }

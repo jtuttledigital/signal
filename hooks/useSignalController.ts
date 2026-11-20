@@ -12,6 +12,8 @@ import type {
 } from "@/components/signal/signal-events";
 import type { SignalBehavior } from "@/components/signal/signal-types";
 import { SIGNAL_PRESETS } from "@/components/signal/signal-presets";
+import { DEMO_RESPONSE_PROVIDER, SignalResponseRunner } from "@/components/signal/signal-response";
+import type { SignalDemoScenario, SignalResponseRequest } from "@/components/signal/signal-response";
 import { adaptSignalExpressionToRenderIntent } from "@/components/signal/signal-render-intent";
 import type { SignalRenderIntent } from "@/components/signal/signal-render-intent";
 import type { OscillatorParameters } from "@/components/signal/signal-types";
@@ -21,9 +23,11 @@ import type { VoiceSnapshot, VoiceTransportFactory } from "@/components/voice/vo
 
 const LISTENING_SETTLE_MS = 720;
 const COMPLETION_HOLD_MS = 2_400;
-const RESPONSE_STEP_MS = 42;
-const SIMULATED_RESPONSE =
-  "This is a local simulation. SIGNAL is using one continuous trace to express attention, cognition, response, and resolution without implying that a model is running.";
+const DEMO_PROMPTS = {
+  conversation: "What is Signal?",
+  interruption: "Give me something to interrupt.",
+  recovery: "Show me how a connection recovers.",
+} as const satisfies Record<SignalDemoScenario, string>;
 
 type PendingTimer = ReturnType<typeof setTimeout>;
 
@@ -33,16 +37,6 @@ function ownsVoiceInput(voice: VoiceSnapshot): boolean {
 
 function getRuntimeTimestamp(): number {
   return performance.now();
-}
-
-function getSimulatedWorkDuration(prompt: string, runId: number): number {
-  let signature = runId * 977;
-
-  for (let index = 0; index < prompt.length; index += 1) {
-    signature = (signature * 31 + prompt.charCodeAt(index)) % 2_501;
-  }
-
-  return 2_500 + signature;
 }
 
 export interface SignalController {
@@ -57,16 +51,22 @@ export interface SignalController {
   readonly isListeningSettled: boolean;
   readonly prompt: string;
   readonly response: string;
+  readonly lastPrompt: string;
   readonly responseStatus: string;
+  readonly isBusy: boolean;
+  readonly error: string | null;
   readonly handleBlur: () => void;
   readonly handleFocus: () => void;
   readonly handlePromptChange: (value: string) => void;
   readonly selectBehavior: (behavior: SignalBehavior) => void;
   readonly submit: () => void;
+  readonly interrupt: () => void;
+  readonly retry: () => void;
+  readonly startScenario: (scenario: SignalDemoScenario) => void;
 }
 
 export function useSignalController(voiceTransportFactory?: VoiceTransportFactory): SignalController {
-  // One product controller arbitrates voice and the existing typed simulation.
+  // One product controller arbitrates voice and the local scripted demo.
   // The factory is fixed for this mounted controller; sessions get fresh adapters.
   const [voiceController] = useState(() => new VoiceController(voiceTransportFactory));
   const voice = useSyncExternalStore(voiceController.subscribe, voiceController.getSnapshot, voiceController.getSnapshot);
@@ -91,9 +91,12 @@ export function useSignalController(voiceTransportFactory?: VoiceTransportFactor
   const [isListeningSettled, setIsListeningSettled] = useState(false);
   const [prompt, setPrompt] = useState("");
   const [response, setResponse] = useState("");
-  const [responseStatus, setResponseStatus] = useState(
-    "No temporary simulation has run.",
-  );
+  const [lastPrompt, setLastPrompt] = useState("");
+  const [responseStatus, setResponseStatus] = useState("Ready for your input.");
+  const [error, setError] = useState<string | null>(null);
+  const [isBusy, setIsBusy] = useState(false);
+  const [responseRunner] = useState(() => new SignalResponseRunner());
+  const lastRequestRef = useRef<SignalResponseRequest | null>(null);
   const timersRef = useRef<Set<PendingTimer>>(new Set());
   const runIdRef = useRef(0);
   const runtimeStateRef = useRef(createSignalRuntimeState());
@@ -127,9 +130,11 @@ export function useSignalController(voiceTransportFactory?: VoiceTransportFactor
 
     runIdRef.current += 1;
     sequenceActiveRef.current = false;
+    responseRunner.cancel();
+    setIsBusy(false);
     clearTimers();
     return runIdRef.current;
-  }, [clearTimers, dispatchRuntimeEvent]);
+  }, [clearTimers, dispatchRuntimeEvent, responseRunner]);
 
   const schedule = useCallback(
     (runId: number, callback: () => void, delayMs: number) => {
@@ -147,20 +152,22 @@ export function useSignalController(voiceTransportFactory?: VoiceTransportFactor
 
   const resetSimulationCopy = useCallback(() => {
     setResponse("");
-    setResponseStatus("No temporary simulation has run.");
+    setLastPrompt("");
+    setError(null);
+    setResponseStatus("Ready for your input.");
   }, []);
 
   const handleFocus = useCallback(() => {
-    if (ownsVoiceInput(voiceController.getSnapshot())) return;
+    // Moving focus into the composer must not discard or interrupt output.
+    if (ownsVoiceInput(voiceController.getSnapshot()) || sequenceActiveRef.current) return;
     cancelPending("user-input");
     dispatchRuntimeEvent({
       type: "focus",
       timestamp: getRuntimeTimestamp(),
     });
-    resetSimulationCopy();
     setIsListeningSettled(false);
     setBehavior("attention");
-  }, [cancelPending, dispatchRuntimeEvent, resetSimulationCopy, voiceController]);
+  }, [cancelPending, dispatchRuntimeEvent, voiceController]);
 
   const handlePromptChange = useCallback(
     (value: string) => {
@@ -168,6 +175,7 @@ export function useSignalController(voiceTransportFactory?: VoiceTransportFactor
         setPrompt(value);
         return;
       }
+      const interrupted = sequenceActiveRef.current;
       const runId = cancelPending("user-input");
       const hasText = value.trim().length > 0;
       const inputDelta = value.length - prompt.length;
@@ -184,7 +192,8 @@ export function useSignalController(voiceTransportFactory?: VoiceTransportFactor
       });
 
       setPrompt(value);
-      resetSimulationCopy();
+      setError(null);
+      if (interrupted) setResponseStatus("Interrupted. Ready for your next request.");
       setIsListeningSettled(false);
       setBehavior(hasText ? "listening" : "attention");
 
@@ -211,7 +220,6 @@ export function useSignalController(voiceTransportFactory?: VoiceTransportFactor
       cancelPending,
       dispatchRuntimeEvent,
       prompt.length,
-      resetSimulationCopy,
       schedule,
       voiceController,
     ],
@@ -219,7 +227,7 @@ export function useSignalController(voiceTransportFactory?: VoiceTransportFactor
 
   const handleBlur = useCallback(() => {
     if (ownsVoiceInput(voiceController.getSnapshot())) return;
-    if (sequenceActiveRef.current) {
+    if (sequenceActiveRef.current || behavior === "completion") {
       return;
     }
 
@@ -230,7 +238,7 @@ export function useSignalController(voiceTransportFactory?: VoiceTransportFactor
     });
     setIsListeningSettled(prompt.trim().length > 0);
     setBehavior(prompt.trim().length > 0 ? "listening" : "presence");
-  }, [dispatchRuntimeEvent, prompt, voiceController]);
+  }, [behavior, dispatchRuntimeEvent, prompt, voiceController]);
 
   const selectBehavior = useCallback(
     (nextBehavior: SignalBehavior) => {
@@ -243,133 +251,120 @@ export function useSignalController(voiceTransportFactory?: VoiceTransportFactor
     [cancelPending, voiceController],
   );
 
-  const submit = useCallback(() => {
-    const submittedPrompt = prompt.trim();
-
-    if (!submittedPrompt) {
-      return;
-    }
-
-    if (ownsVoiceInput(voiceController.getSnapshot())) {
-      if (voiceController.submitText(submittedPrompt)) setPrompt("");
-      return;
-    }
-
+  const startRequest = useCallback((request: SignalResponseRequest) => {
+    if (!request.prompt.trim() || ownsVoiceInput(voiceController.getSnapshot())) return;
     const runId = cancelPending("new-submission");
-    const workDuration = getSimulatedWorkDuration(submittedPrompt, runId);
     const submittedAt = getRuntimeTimestamp();
-
-    const submitted = dispatchRuntimeEvent({
+    if (!dispatchRuntimeEvent({
       type: "submit",
       timestamp: submittedAt,
       runId,
-      inputLength: submittedPrompt.length,
-    });
+      inputLength: request.prompt.length,
+    })) return;
 
-    if (!submitted) {
-      return;
-    }
-
-    dispatchRuntimeEvent({
-      type: "processing-start",
-      timestamp: submittedAt,
-      runId,
-    });
+    dispatchRuntimeEvent({ type: "processing-start", timestamp: submittedAt, runId });
+    lastRequestRef.current = request;
     sequenceActiveRef.current = true;
+    setIsBusy(true);
     setPrompt("");
+    setLastPrompt(request.prompt);
     setResponse("");
-    setResponseStatus(
-      `Local simulated work period (${(workDuration / 1_000).toFixed(1)} seconds). No AI model is running.`,
-    );
+    setError(null);
+    setResponseStatus("Preparing a scripted reply.");
     setIsListeningSettled(false);
     setBehavior("reasoning");
+    let streamedCharacters = 0;
+    let streamStartedAt = submittedAt;
 
-    schedule(
-      runId,
-      () => {
-        let responseIndex = 0;
-        const streamStartedAt = getRuntimeTimestamp();
-        const streamAccepted = dispatchRuntimeEvent({
+    void responseRunner.start(DEMO_RESPONSE_PROVIDER, request, {
+      onStart() {
+        streamStartedAt = getRuntimeTimestamp();
+        if (!dispatchRuntimeEvent({
           type: "stream-start",
           timestamp: streamStartedAt,
           runId,
           elapsedMs: streamStartedAt - submittedAt,
-        });
-
-        if (!streamAccepted) {
-          return;
-        }
-
+        })) return;
         setBehavior("responding");
-        setResponseStatus("Temporary simulated response.");
-
-        const streamNextChunk = () => {
-          const previousResponseIndex = responseIndex;
-          const chunkSize = 2 + ((responseIndex + runId) % 3);
-          responseIndex = Math.min(
-            responseIndex + chunkSize,
-            SIMULATED_RESPONSE.length,
-          );
-          const timestamp = getRuntimeTimestamp();
-          const elapsedMs = timestamp - streamStartedAt;
-          const characterDelta = responseIndex - previousResponseIndex;
-          const updateAccepted = dispatchRuntimeEvent({
-            type: "stream-update",
-            timestamp,
-            runId,
-            characterDelta,
-            elapsedMs,
-            streamRate:
-              elapsedMs > 0 ? responseIndex / (elapsedMs / 1_000) : undefined,
-          });
-
-          if (!updateAccepted) {
-            return;
-          }
-
-          setResponse(SIMULATED_RESPONSE.slice(0, responseIndex));
-
-          if (responseIndex < SIMULATED_RESPONSE.length) {
-            schedule(runId, streamNextChunk, RESPONSE_STEP_MS);
-            return;
-          }
-
-          const completedAt = getRuntimeTimestamp();
-          const completionAccepted = dispatchRuntimeEvent({
-            type: "stream-complete",
-            timestamp: completedAt,
-            runId,
-            elapsedMs: completedAt - streamStartedAt,
-          });
-
-          if (!completionAccepted) {
-            return;
-          }
-
-          setBehavior("completion");
-          setResponseStatus("Temporary simulated response complete.");
-          schedule(
-            runId,
-            () => {
-              const presenceAccepted = dispatchRuntimeEvent({
-                type: "presence",
-                timestamp: getRuntimeTimestamp(),
-              });
-
-              if (presenceAccepted) {
-                sequenceActiveRef.current = false;
-                setBehavior("presence");
-              }
-            },
-            COMPLETION_HOLD_MS,
-          );
-        };
-
-        streamNextChunk();
+        setResponseStatus("Responding. Type or press Escape to interrupt.");
       },
-      workDuration,
-    );
-  }, [cancelPending, dispatchRuntimeEvent, prompt, schedule, voiceController]);
+      onDelta(text) {
+        const timestamp = getRuntimeTimestamp();
+        const elapsedMs = timestamp - streamStartedAt;
+        streamedCharacters += text.length;
+        if (dispatchRuntimeEvent({
+          type: "stream-update",
+          timestamp,
+          runId,
+          characterDelta: text.length,
+          elapsedMs,
+          streamRate: elapsedMs > 0 ? streamedCharacters / (elapsedMs / 1_000) : undefined,
+        })) setResponse((current) => current + text);
+      },
+      onComplete() {
+        const timestamp = getRuntimeTimestamp();
+        if (!dispatchRuntimeEvent({
+          type: "stream-complete",
+          timestamp,
+          runId,
+          elapsedMs: timestamp - streamStartedAt,
+        })) return;
+        sequenceActiveRef.current = false;
+        setIsBusy(false);
+        setBehavior("completion");
+        setResponseStatus("Scripted response complete.");
+        schedule(runId, () => {
+          if (dispatchRuntimeEvent({ type: "presence", timestamp: getRuntimeTimestamp() })) {
+            setBehavior("presence");
+          }
+        }, COMPLETION_HOLD_MS);
+      },
+      onError() {
+        if (!dispatchRuntimeEvent({
+          type: "interrupt",
+          timestamp: getRuntimeTimestamp(),
+          runId,
+          reason: "external",
+        })) return;
+        sequenceActiveRef.current = false;
+        setIsBusy(false);
+        setBehavior("presence");
+        setResponseStatus("Response interrupted. Your request is ready to retry.");
+        setError("This connection failure is part of the demo. Retry to continue with the same request.");
+      },
+    });
+  }, [cancelPending, dispatchRuntimeEvent, responseRunner, schedule, voiceController]);
+
+  const submit = useCallback(() => {
+    const submittedPrompt = prompt.trim();
+    if (!submittedPrompt) return;
+    if (ownsVoiceInput(voiceController.getSnapshot())) {
+      if (voiceController.submitText(submittedPrompt)) setPrompt("");
+      return;
+    }
+    startRequest({ prompt: submittedPrompt, attempt: 0 });
+  }, [prompt, startRequest, voiceController]);
+
+  const interrupt = useCallback(() => {
+    if (!sequenceActiveRef.current || ownsVoiceInput(voiceController.getSnapshot())) return;
+    const runId = cancelPending("cancelled");
+    setBehavior("completion");
+    setResponseStatus("Interrupted. Ready for your next request.");
+    schedule(runId, () => {
+      if (dispatchRuntimeEvent({ type: "presence", timestamp: getRuntimeTimestamp() })) {
+        setBehavior("presence");
+      }
+    }, 800);
+  }, [cancelPending, dispatchRuntimeEvent, schedule, voiceController]);
+
+  const retry = useCallback(() => {
+    const previous = lastRequestRef.current;
+    if (previous) startRequest({ ...previous, attempt: previous.attempt + 1 });
+  }, [startRequest]);
+
+  const startScenario = useCallback((scenario: SignalDemoScenario) => {
+    startRequest({ prompt: DEMO_PROMPTS[scenario], scenario, attempt: 0 });
+  }, [startRequest]);
 
   const startConversation = useCallback(() => {
     cancelPending("manual-override");
@@ -390,12 +385,20 @@ export function useSignalController(voiceTransportFactory?: VoiceTransportFactor
       if (event.key === "Escape" && voiceController.getSnapshot().canInterrupt) {
         event.preventDefault();
         voiceController.interrupt();
+      } else if (event.key === "Escape" && sequenceActiveRef.current) {
+        event.preventDefault();
+        interrupt();
       }
     };
     const onVisibility = () => {
-      if (document.hidden && ownsVoiceInput(voiceController.getSnapshot())) endConversation();
+      if (!document.hidden) return;
+      if (ownsVoiceInput(voiceController.getSnapshot())) endConversation();
+      else interrupt();
     };
-    const onPageHide = () => voiceController.end();
+    const onPageHide = () => {
+      voiceController.end();
+      interrupt();
+    };
     document.addEventListener("keydown", onKeyDown);
     document.addEventListener("visibilitychange", onVisibility);
     window.addEventListener("pagehide", onPageHide);
@@ -405,14 +408,15 @@ export function useSignalController(voiceTransportFactory?: VoiceTransportFactor
       window.removeEventListener("pagehide", onPageHide);
       voiceController.end();
     };
-  }, [endConversation, voiceController]);
+  }, [endConversation, interrupt, voiceController]);
 
   useEffect(() => {
     return () => {
       runIdRef.current += 1;
+      responseRunner.cancel();
       clearTimers();
     };
-  }, [clearTimers]);
+  }, [clearTimers, responseRunner]);
 
   return {
     voice,
@@ -426,11 +430,17 @@ export function useSignalController(voiceTransportFactory?: VoiceTransportFactor
     isListeningSettled,
     prompt,
     response,
+    lastPrompt,
     responseStatus,
+    isBusy,
+    error,
     handleBlur,
     handleFocus,
     handlePromptChange,
     selectBehavior,
     submit,
+    interrupt,
+    retry,
+    startScenario,
   };
 }

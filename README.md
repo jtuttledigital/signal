@@ -1,10 +1,12 @@
 # SIGNAL
 
-A continuous visual language for AI presence, attention, listening, cognition,
-response, and resolution.
+A continuous visual language for AI interaction. Independent product and visual
+exploration by John Tuttle, developed with AI-assisted implementation.
 
 SIGNAL is a portfolio-quality product prototype built around one deterministic
-Canvas signal. Typed input uses a disclosed local simulation while voice is off.
+Canvas signal. The public experience is a disclosed **scripted demo** with
+streaming replies, interruption, and retry. It needs no API configuration or
+microphone permission. Typed input uses this local demo while voice is off.
 The conversational voice branch connects OpenAI Realtime over WebRTC through the
 existing session controller and a server-only, local-development session endpoint.
 Start discloses remote audio processing; generated transcripts may include words
@@ -19,6 +21,18 @@ The implemented v0.1 Product Experience includes the deterministic single-path
 baseline, semantic behavior lifecycle, oscillator and attractor motion,
 responsive Product Shell, reduced-motion support, and a focused `/system`
 review surface.
+
+## Try it
+
+- Type and pause to see Attention and Listening.
+- Send a prompt or choose **Meet Signal** to follow waiting, response, and settling.
+- Choose **Try interruption**, then type, press Escape, or use Interrupt. Partial
+  output remains visible and cancelled work cannot resume.
+- Choose **Try recovery**, then Retry to reuse the original request.
+- Switch between teal (`#0ee1fb`) and red (`#f20306`) without restarting motion
+  or the current voice session.
+
+“Reasoning” names the demo’s visible waiting behavior, not privileged model thought.
 
 [Direction V2](docs/SIGNAL_DIRECTION_V2.md) expands that foundation into an
 observable-event-driven expression system. It introduces progressive event
@@ -44,7 +58,9 @@ engine remains the deterministic fallback. See the
 ## Routes
 
 - `/` — responsive Product Shell with typed simulation and optional local-development voice
+- `/about` — portfolio case study, design rationale, attribution, scope, and next questions
 - `/system` — temporary motion-review surface with manual behavior selection
+- `/api/voice/session` — existing server-only, local-development OpenAI Realtime endpoint
 
 The main route intentionally contains no tuning or debug controls. A full
 parameter playground for `/system` is deferred to a later phase.
@@ -56,7 +72,8 @@ parameter playground for `/system` is deferred to a later phase.
   harmonic, symmetry, persistence, and energy targets.
 - `signal-attractors` provides pure orbital, figure-eight, and fold samplers;
   `SignalEngine` owns their runtime interpolation and rendering.
-- `SignalCanvas` owns Canvas sizing, browser events, reduced motion, and cleanup.
+- `SignalCanvas` owns Canvas sizing, browser events, reduced motion, cleanup, and
+  an accessible text fallback when a drawing context is unavailable.
 - `SignalAppearance` remembers the Teal/Red visual preference locally and shares
   centralized palettes with CSS and Canvas. Color changes leave engine motion
   and voice sessions running; blocked storage falls back to memory for the visit.
@@ -72,7 +89,9 @@ parameter playground for `/system` is deferred to a later phase.
   Product Experience does not enable this path.
 - `useSignalController` normalizes observable product events, owns timers and
   run IDs, and preserves stale-response protection before renderer behaviors
-  change.
+  change. Scripted interruption preserves partial output; recovery retries the
+  original prompt. Voice retains its provider-neutral session controller and
+  OpenAI adapter, with generation and playback tracked separately.
 - Typed behavior presets remain the source of semantic motion targets.
 
 React does not rerender on animation frames.
@@ -80,9 +99,14 @@ React does not rerender on animation frames.
 ## Development
 
 ```bash
-npm install
+npm ci
 npm run dev
 ```
+
+Use the committed npm lockfile and the repository's existing toolchain. The dev
+server binds to `127.0.0.1`; no environment variables are needed for the scripted
+demo. No dependencies or alternate provider stack were added for the portfolio
+integration.
 
 For the first real conversation, after authorizing paid testing:
 
@@ -105,7 +129,7 @@ hands-on validation; passing mocked checks does not establish them.
 ```bash
 npm run lint
 npm test
-npx tsc --noEmit --ignoreDeprecations 6.0
+npx tsc --noEmit
 npm run build
 # With npm run dev running and Chrome installed:
 npm run test:browser
@@ -114,6 +138,24 @@ npm run test:browser
 The browser smoke runner injects media and peer fakes, fulfills all session
 requests before they reach the server, and blocks other API/external requests.
 It cannot create a paid session even if the local server has a key configured.
+
+## Portfolio and deployment
+
+See [Portfolio release](docs/SIGNAL_PORTFOLIO_RELEASE.md) for the case-study
+positioning, reviewer walkthrough, integration provenance, and verification scope.
+Metadata includes the supplied icon and 1200 × 630 sharing image. Optional
+`NEXT_PUBLIC_SITE_URL` supplies the verified host for metadata; Vercel
+previews otherwise use their provided host, with localhost as the local fallback.
+
+This integration starts from the local `feat/conversational-voice` milestone
+`fb630f1`, plus reviewed appearance work preserved in checkpoint `52fa0a1`.
+The review branch is `integration/signal-portfolio-voice`. Portfolio improvements
+from the older handoff were adapted to this code; the voice controller, transport,
+session endpoint, tests, and implementation record remain in place.
+
+Use the existing repository deployment integration for a preview. Production
+promotion and portfolio links wait for a verified deployment URL. Production
+keeps the voice session endpoint disabled; the scripted demo remains available.
 
 ## Current phases
 
@@ -133,3 +175,4 @@ It cannot create a paid session even if the local server has a key configured.
 - Conversational voice provider-neutral controller, UI and fixtures — implemented
 - OpenAI session endpoint, WebRTC adapter and product UI — implemented, simulated checks pass
 - Real microphone/speaker and provider validation — pending local setup and authorized paid testing
+- Portfolio case study, sharing assets, compact color control, and scripted interruption/recovery — integrated for review
