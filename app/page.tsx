@@ -159,12 +159,12 @@ export default function ProductPage() {
         Enter to send · Shift+Enter for a new line{!voiceActive && " · Esc to interrupt"}
       </p>
       </div>
-      <VoiceControls
+      {process.env.NODE_ENV === "development" && <VoiceControls
         voice={voice}
         onStart={startConversation}
         onEnd={endConversation}
         onInterrupt={interruptConversation}
-      />
+      />}
       <footer className="product-footer">
         <span>JT / INTERACTION STUDIES</span>
         <a href="https://www.johntuttle.cv/" target="_blank" rel="noreferrer">John Tuttle ↗</a>

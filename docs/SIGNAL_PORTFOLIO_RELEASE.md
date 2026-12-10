@@ -70,6 +70,12 @@ generated voice. Generated transcript text may include words that were never
 played; it is not represented as an exact heard prefix. Missing configuration or
 production deployment leaves typed scripted interaction available.
 
+The voice controls are shown only in development, matching the server restriction;
+the public experience is the scripted demo. A future experiment could explore the
+BRIDGE research direction of separating awareness from turn-taking execution,
+using observable inputs to distinguish a possible interruption, confirmed turn
+transfer, and recovery. This is research, not a claim about the current prototype.
+
 See [voice implementation](SIGNAL_VOICE_IMPLEMENTATION.md) for architecture,
 existing checks, and setup. Real microphone/speaker behavior, audible interruption,
 echo handling, conversational continuity, and live latency require separately
@@ -95,8 +101,13 @@ hosting.
 
 ## Verification record
 
-Integration checks are pending until their results are recorded here. Prior voice
-checks are documented separately and are not a substitute for this release run.
+On December 10, 2026, the current local release passed 143 Node tests, lint,
+TypeScript, production build, development-server start, and the existing Chrome
+browser smoke runner. The runner uses simulated media and provider events, not
+real audio. A separate production-mode browser check completed a scripted reply
+with external requests blocked, found no voice controls, and received 403 from
+the development voice endpoint. Real microphone and speaker validation remains
+open.
 
 Required commands use the existing npm scripts and toolchain:
 
